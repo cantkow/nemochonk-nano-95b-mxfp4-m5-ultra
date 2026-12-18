@@ -20,8 +20,7 @@ max_position_embeddings = 1048576
 license = "Mistral 5 Ecosystem Open-Weight License (modified MIT; commercial license required for MaaS or >$1B/yr revenue)"
 
 [engine]
-tensorfold_repo = "https://github.com/BobClawblaw/TensorFold.git"
-tensorfold_mirror = "https://recipes.c21r.com/git/TensorFold.git"
+tensorfold_repo = "https://recipes.c21r.com/git/TensorFold.git"
 upstream_repo = "https://github.com/ashhart/TensorFold.git"
 upstream_base_sha = "c44436b7a5c0c5775b97288384bca9780fcfc7b1"
 tensorfold_branch = "feat/nemochonk-metal"
@@ -31,6 +30,7 @@ minimum_zig_version = "0.17.0"
 build_cmd = "zig build native -Doptimize=ReleaseFast"
 binary_sha256 = "ae9711a9b3b24958bb9aac724152580facd68a661b6cce1ba5a64ededfc5a361"
 pr_diff = "patches/feat-nemochonk-metal.diff"
+pr_source_dir = "source/"
 pr_commits = 4
 
 [hardware]
@@ -67,4 +67,4 @@ recipe_page = "https://recipes.c21r.com/recipe/nemochonk-nano-95b-mxfp4-m5-ultra
 pr_page = "https://recipes.c21r.com/recipe/nemochonk-nano-95b-mxfp4-m5-ultra/pr/"
 pr_diff_raw = "https://recipes.c21r.com/raw/nemochonk-nano-95b-mxfp4-m5-ultra/patches/feat-nemochonk-metal.diff"
 archive = "https://recipes.c21r.com/archives/nemochonk-nano-95b-mxfp4-m5-ultra.tar.gz"
-github = "https://github.com/BobClawblaw/nemochonk-nano-95b-mxfp4-m5-ultra"
+recipe_git = "https://recipes.c21r.com/git/nemochonk-nano-95b-mxfp4-m5-ultra.git"

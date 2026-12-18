@@ -2,7 +2,7 @@
 
 ![Mistral 5 Nano Preview (NemoChonk) on Apple M5 Ultra](social-card.png)
 
-**[Live Telemetry Dossier (`20261218-000030-logic`)](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-000030-logic/)** | **[10-Question Logic Gate (Before/After + CoT)](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/)** | **[PR Patch & Diff (`feat/nemochonk-metal`)](docs/PR.md)** | **[Recipe Mirror (`recipes.c21r.com`)](https://recipes.c21r.com/recipe/nemochonk-nano-95b-mxfp4-m5-ultra/)**
+**[Live Telemetry Dossier (`20261218-000030-logic`)](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-000030-logic/)** | **[10-Question Logic Gate (Before/After + CoT)](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/)** | **[PR Patch & Diff (`feat/nemochonk-metal`)](docs/PR.md)** | **[Browse Source (`25` files)](https://recipes.c21r.com/recipe/nemochonk-nano-95b-mxfp4-m5-ultra/?tab=files&dir=source)** | **[Download `.tar.gz`](https://recipes.c21r.com/archives/nemochonk-nano-95b-mxfp4-m5-ultra.tar.gz)**
 
 Official [`mistralai/NemoChonk-Nano-95B-A7B-Preview`](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) checkpoint (**95B total / 7B active**, MXFP4 routed experts + BF16 dense/attention/shared/embed/head, `58.98 GiB` on disk, no re-quantization required) running natively on **Apple M5 Ultra** via TensorFold Metal 4 NAX (`mistral5` family, `c6937527ce` on `feat/nemochonk-metal`) with **MTP-3 speculative decoding**, **30-layer Pixtral vision**, **xgrammar structured output**, **Tekken v15** tokenizer/renderer, and **`--no-thinking` default** at **131,072 context** (`66.30 GiB` total Metal residency; fits comfortably on 96 GB+ Apple Silicon Macs).
 
@@ -56,7 +56,7 @@ This recipe runs directly off the official Hugging Face release [`mistralai/Nemo
 
 ## Engine & PR Patch Highlights (`c6937527ce`)
 
-See the dedicated **[PR Patch & Diff page](docs/PR.md)** for the 4 individual `git format-patch` files, the combined `456 KB` unified diff (`patches/feat-nemochonk-metal.diff`), `SHA256SUMS.txt`, and `git am` / `git apply` instructions against `ashhart/TensorFold@c44436b7a5`.
+See the dedicated **[PR Patch & Diff page](docs/PR.md)** for the 4 individual `git format-patch` files, the combined `456 KB` unified diff (`patches/feat-nemochonk-metal.diff`), `SHA256SUMS.txt`, all 25 added/modified TensorFold source files (`source/`), and `git am` / `git apply` instructions against upstream `ashhart/TensorFold@c44436b7a5`.
 
 - **MTP-3 speculative decoding:** Exact `M=1..4` batched verification, deferred `keepSlot` rollback blit inside the next `forwardSlotEx` command buffer, post-norm `h` for both `d=0` and `d>=1`, and a lossless draft-only `group-32` Q4 `lm_head` (`m5_q4_quant` / `m5_q4_mv_f32_c1`) running at `0.417-0.431 ms` (`1,052-1,086 GB/s`) for the `262K` vocab.
 - **Bit-exact parity (`tf-m5-bench --verify`):** `max_abs=0.000e0` on both `TF_M5_Q8=1` and `TF_M5_Q8=0` across `short`, `rollback` (`keep=1..3`), `cross128`, `cross2048`, and `15x cross2048_repeat` (after deterministic prefix-sum compaction in `m5_dsa_topk` and separate `threadgroup float tgv[8]` variance storage in `m5_layernorm`). Set `TF_M5_Q8=0` if you want pure BF16 decode with zero target-weight quantization.
@@ -68,14 +68,14 @@ See the dedicated **[PR Patch & Diff page](docs/PR.md)** for the 4 individual `g
 ### 1. Clone Recipe & Build TensorFold Native (Zig 0.17.0, macOS Metal 4)
 
 ```bash
-git clone https://github.com/BobClawblaw/nemochonk-nano-95b-mxfp4-m5-ultra.git
-git clone --branch feat/nemochonk-metal https://github.com/BobClawblaw/TensorFold.git ~/github/TensorFold-nemochonk
+git clone https://recipes.c21r.com/git/nemochonk-nano-95b-mxfp4-m5-ultra.git
+git clone --branch feat/nemochonk-metal --single-branch https://recipes.c21r.com/git/TensorFold.git ~/github/TensorFold-nemochonk
 cd ~/github/TensorFold-nemochonk
 git checkout c6937527ce097c9889002a49d41ee63b0017b6ea
 zig build native -Doptimize=ReleaseFast
 ```
 
-*(If cloning via the static Cloudflare mirror when GitHub is unavailable, replace `https://github.com/BobClawblaw/` with `https://recipes.c21r.com/git/` for both repositories, or apply the bundled patches from `patches/` onto `ashhart/TensorFold@c44436b7a5`.)*
+*(Hosted directly on `recipes.c21r.com` over public Git Smart HTTP; no GitHub account or token is required. You can also clone upstream `https://github.com/ashhart/TensorFold.git` at `c44436b7a5` and apply the bundled patches from `patches/`, or browse all 25 modified/added source files directly under `source/`.)*
 
 ### 2. Optional: Build `libtfgrammar.dylib` (Structured Output & Tool Grammar)
 
