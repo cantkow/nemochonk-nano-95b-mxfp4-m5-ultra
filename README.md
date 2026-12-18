@@ -180,6 +180,21 @@ Live interactive results (side-by-side Before/After replies and full Chain of Th
 | structured | 18/18 obey, drafted == plain 12/12; a bad regex -> 400 |
 | tools | 3/5 tool cases right; failed named (calls ['book_flight', 'book_flight']); named/stream (calls ['book_flight', 'book_flight']) |
 
+### 3D voxel diorama benchmarks (opt-in, `c6937527ce`)
+
+Live gallery & dossiers: [Voxel Modality Gallery](https://recipes.c21r.com/modalities/voxel/) | [Terraced Aqueduct Run (`20261218-004619-voxel`)](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-004619-voxel/) | [Sunken Coral Metro Run (`20261218-005933-voxel-coral`)](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-005933-voxel-coral/)
+
+Both scenes were run unmodified with `recipe-harness` (`--plan voxel` and `--plan voxel-coral`, `mode=both`, `direct_max_tokens=32768`, `thinking_budget=24576`, `thinking_max_tokens=65536`, `seed=42`). All four runs are recorded raw (`0/2` FAIL on each scene; `0` dup/coplanar/z-fight in the overview summary reflects no rendered scene):
+
+| Scene | Mode | Status | Tokens | Reasoning chars | Finish | Decode tok/s | MTP-3 Accept |
+|---|---|---|---:|---:|---|---:|---:|
+| `terraced-aqueduct-glasshouse` | `direct` | **FAIL** | 32,768 | 103,862 | `length` (no HTML) | 137.1 | 68.0% |
+| `terraced-aqueduct-glasshouse` | `thinking` | **FAIL** | 65,536 | 214,182 | `length` (no HTML) | 118.3 | 61.2% |
+| `sunken-coral-metro` | `direct` | **FAIL** | 32,768 | 102,763 | `length` (no HTML) | 137.3 | 67.2% |
+| `sunken-coral-metro` | `thinking` | **FAIL** | 65,536 | 220,490 | `length` (no HTML) | 118.0 | 60.7% |
+
+*Why all 4 runs hit `finish=length`:* Mistral 5 Nano Preview is a reasoning model whose documented effort tiers are `low`, `high`, and `max`. Every generation stayed coherent through the full token cap (no repetition loop or garbage, actively checking voxel AABBs and camera math), but remained inside `[THINK]` without emitting `[/THINK]` or HTML because (1) `"reasoning_effort": "none"` is a soft template hint that the model still overrides on long, multi-constraint prompts, and (2) `mistral5_metal.zig` currently advertises `thinking_budget = false`, so the `24,576`-token thinking budget in `plans/voxel*.toml` was not enforced.
+
 ## Known Caveats
 
 - **Tools `3/5` (`named` and `named/stream`):** Both cases returned two calls `['book_flight', 'book_flight']` because upstream TensorFold defaults to `parallel_tool_calls: true` and the model emitted a second call to the same named tool. Both single-call, required, and named-with-thinking tool cases passed, and structured output passed `18/18` (`12/12` drafted == plain).
