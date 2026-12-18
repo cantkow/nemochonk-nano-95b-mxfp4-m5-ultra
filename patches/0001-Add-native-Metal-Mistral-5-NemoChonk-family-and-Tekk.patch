@@ -1,0 +1,4048 @@
+From 23532a347d9e333538f8383b8bc9c6831666c9f4 Mon Sep 17 00:00:00 2001
+From: BobClawblaw <288991054+BobClawblaw@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 15:41:01 -0600
+Subject: [PATCH 1/4] Add native Metal Mistral 5 (NemoChonk) family and Tekken
+ v15 support
+
+---
+ zig/build/metal_targets.zig              |   29 +
+ zig/src/core/tokenizer/tekken.zig        |  345 +++++++
+ zig/src/core/tokenizer/tokenizer.zig     |    1 +
+ zig/src/families/mistral5/backend.zig    |  769 ++++++++++++++++
+ zig/src/families/mistral5/config.zig     |  240 +++++
+ zig/src/families/mistral5/kernels.zig    |  128 +++
+ zig/src/families/mistral5/mistral5.metal | 1058 ++++++++++++++++++++++
+ zig/src/families/mistral5/mistral5.zig   |    5 +
+ zig/src/families/mistral5/model.zig      |  439 +++++++++
+ zig/src/native/metal.zig                 |    1 +
+ zig/src/native/metal_families.zig        |    1 +
+ zig/src/native/mistral5_metal.zig        |  147 +++
+ zig/src/server/chat_generation.zig       |    7 +-
+ zig/src/server/hf_text.zig               |   22 +-
+ zig/src/server/main.zig                  |    2 +-
+ zig/src/server/mistral5_text.zig         |  371 ++++++++
+ zig/src/server/model_text.zig            |    2 +
+ zig/src/server/stream_tool_bridge.zig    |    2 +-
+ zig/src/server/tool_mistral.zig          |  136 +++
+ zig/src/tensorfold.zig                   |    1 +
+ zig/tests/mistral5_smoke.zig             |   62 ++
+ 21 files changed, 3761 insertions(+), 7 deletions(-)
+ create mode 100644 zig/src/core/tokenizer/tekken.zig
+ create mode 100644 zig/src/families/mistral5/backend.zig
+ create mode 100644 zig/src/families/mistral5/config.zig
+ create mode 100644 zig/src/families/mistral5/kernels.zig
+ create mode 100644 zig/src/families/mistral5/mistral5.metal
+ create mode 100644 zig/src/families/mistral5/mistral5.zig
+ create mode 100644 zig/src/families/mistral5/model.zig
+ create mode 100644 zig/src/native/mistral5_metal.zig
+ create mode 100644 zig/src/server/mistral5_text.zig
+ create mode 100644 zig/src/server/tool_mistral.zig
+ create mode 100644 zig/tests/mistral5_smoke.zig
+
+diff --git a/zig/build/metal_targets.zig b/zig/build/metal_targets.zig
+index 58fd3e4cb1..f9737947d5 100644
+--- a/zig/build/metal_targets.zig
++++ b/zig/build/metal_targets.zig
+@@ -193,6 +193,35 @@ pub fn metalTargets(b: *std.Build, target: std.Build.ResolvedTarget, optimize: s
+     b.installArtifact(tok_exe);
+     b.step("tf-k3-tokenizer", "Kimi K3's tiktoken tokenizer over parity cases").dependOn(&b.addInstallArtifact(tok_exe, .{}).step);
+ 
++    // Mistral 5 (NemoChonk) standalone smoke executable.
++    const m5_mod = b.createModule(.{
++        .root_source_file = b.path("zig/src/families/mistral5/mistral5.zig"),
++        .target = target,
++        .optimize = optimize,
++        .link_libc = true,
++        .imports = &.{
++            .{ .name = "metal", .module = metal },
++            .{ .name = "lanes", .module = mods.lanes },
++            .{ .name = "safetensors", .module = b.createModule(.{
++                .root_source_file = b.path("zig/src/core/safetensors.zig"),
++                .target = target,
++                .optimize = optimize,
++            }) },
++        },
++    });
++    const tekken_mod = b.createModule(.{ .root_source_file = b.path("zig/src/core/tokenizer/tekken.zig"), .target = target, .optimize = optimize });
++    const m5_smoke_exe = b.addExecutable(.{
++        .name = "tf-m5-smoke",
++        .root_module = b.createModule(.{
++            .root_source_file = b.path("zig/tests/mistral5_smoke.zig"),
++            .target = target,
++            .optimize = optimize,
++            .link_libc = true,
++            .imports = &.{ .{ .name = "mistral5", .module = m5_mod }, .{ .name = "tekken", .module = tekken_mod } },
++        }),
++    });
++    b.step("tf-m5-smoke", "Mistral 5 (NemoChonk) Metal smoke test").dependOn(&b.addInstallArtifact(m5_smoke_exe, .{}).step);
++
+     // The cluster layer: inventory, membership, planner, loading and converged rounds over the lane core.
+     const lanes = mods.lanes;
+     const fabric = mods.fabric;
+diff --git a/zig/src/core/tokenizer/tekken.zig b/zig/src/core/tokenizer/tekken.zig
+new file mode 100644
+index 0000000000..643f5411cf
+--- /dev/null
++++ b/zig/src/core/tokenizer/tekken.zig
+@@ -0,0 +1,345 @@
++//! Mistral Tekken (v15) byte-level BPE tokenizer, read directly from tekken.json.
++const std = @import("std");
++const unicode = @import("unicode.zig");
++const steps = @import("steps.zig");
++const Allocator = std.mem.Allocator;
++
++const Cat = unicode.Category;
++
++fn inCats(cp: u21, mask: u32) bool {
++    return unicode.bit(unicode.category(cp)) & mask != 0;
++}
++
++const upper_mask = unicode.bit(Cat.Lu) | unicode.bit(Cat.Lt) | unicode.bit(Cat.Lm) | unicode.bit(Cat.Lo) | unicode.mark;
++const lower_mask = unicode.bit(Cat.Ll) | unicode.bit(Cat.Lm) | unicode.bit(Cat.Lo) | unicode.mark;
++
++fn upperish(cp: u21) bool {
++    return inCats(cp, upper_mask);
++}
++
++fn lowerish(cp: u21) bool {
++    return inCats(cp, lower_mask);
++}
++
++fn isNumber(cp: u21) bool {
++    return inCats(cp, unicode.number);
++}
++
++fn lead(cp: u21) bool {
++    return cp != '\r' and cp != '\n' and !inCats(cp, unicode.letter | unicode.number);
++}
++
++fn punct(cp: u21) bool {
++    return !unicode.isSpace(cp) and !inCats(cp, unicode.letter | unicode.number);
++}
++
++fn isNl(cp: u21) bool {
++    return cp == '\r' or cp == '\n';
++}
++
++fn isNlOrSlash(cp: u21) bool {
++    return cp == '\r' or cp == '\n' or cp == '/';
++}
++
++const Text = struct {
++    s: []const u8,
++
++    fn at(t: Text, i: usize) ?struct { cp: u21, len: usize } {
++        if (i >= t.s.len) return null;
++        const r = unicode.scan(t.s, i);
++        return .{ .cp = r.cp orelse 0xFFFD, .len = r.len };
++    }
++
++    fn run(t: Text, i: usize, comptime f: fn (u21) bool) usize {
++        var j = i;
++        while (t.at(j)) |c| {
++            if (!f(c.cp)) break;
++            j += c.len;
++        }
++        return j;
++    }
++
++    fn is(t: Text, i: usize, comptime f: fn (u21) bool) ?usize {
++        const c = t.at(i) orelse return null;
++        return if (f(c.cp)) i + c.len else null;
++    }
++};
++
++fn upperThenLower(t: Text, j: usize) ?usize {
++    var p = j;
++    var last_both: ?usize = null;
++    while (t.at(p)) |c| {
++        if (!upperish(c.cp)) break;
++        if (lowerish(c.cp)) last_both = p + c.len;
++        p += c.len;
++    }
++    if (t.is(p, lowerish) != null) return t.run(p, lowerish);
++    return last_both;
++}
++
++fn upperRun(t: Text, j: usize) ?usize {
++    const e = t.run(j, upperish);
++    return if (e == j) null else t.run(e, lowerish);
++}
++
++/// Tekken v15 split pattern:
++/// [^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+
++/// |[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*
++/// |\p{N}{1,3}(?=(?:\p{N}{3})*(?!\p{N}))|\p{N}{1,2}
++/// | ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+
++pub fn piece(t: Text, i: usize) ?usize {
++    const c = t.at(i) orelse return null;
++    inline for (.{ upperThenLower, upperRun }) |word| {
++        if (lead(c.cp)) if (word(t, i + c.len)) |e| return e;
++        if (word(t, i)) |e| return e;
++    }
++    if (isNumber(c.cp)) {
++        var count: usize = 0;
++        var j = i;
++        while (t.at(j)) |d| {
++            if (!isNumber(d.cp)) break;
++            count += 1;
++            j += d.len;
++        }
++        const take = ((count - 1) % 3) + 1;
++        var k = i;
++        for (0..take) |_| k += t.at(k).?.len;
++        return k;
++    }
++    if (c.cp == ' ') if (t.is(i + 1, punct) != null) return t.run(t.run(i + 1, punct), isNlOrSlash);
++    if (punct(c.cp)) return t.run(t.run(i, punct), isNlOrSlash);
++    if (!unicode.isSpace(c.cp)) return null;
++    const w = t.run(i, unicode.isSpace);
++    var last: ?usize = null;
++    var j = i;
++    while (j < w) {
++        const d = t.at(j).?;
++        if (isNl(d.cp)) last = j + d.len;
++        j += d.len;
++    }
++    if (last) |e| return e;
++    if (w == t.s.len) return w;
++    var prev = i;
++    j = i;
++    while (j < w) {
++        prev = j;
++        j += t.at(j).?.len;
++    }
++    return if (prev > i) prev else w;
++}
++
++pub const Tekken = struct {
++    a: Allocator,
++    arena: std.heap.ArenaAllocator,
++    num_special: u32 = 1000,
++    vocab_size: u32 = 0,
++    specials: []const []const u8 = &.{},
++    special_is_control: []const bool = &.{},
++    special_by_name: std.StringHashMapUnmanaged(u32) = .empty,
++    max_special_len: usize = 0,
++    tokens: []const []const u8 = &.{},
++    ranks: std.StringHashMapUnmanaged(u32) = .empty,
++
++    pub fn load(io: std.Io, gpa: Allocator, dir: []const u8) !Tekken {
++        var tk = Tekken{ .a = gpa, .arena = .init(gpa) };
++        errdefer tk.arena.deinit();
++        const a = tk.arena.allocator();
++
++        const path = try std.fs.path.join(gpa, &.{ dir, "tekken.json" });
++        defer gpa.free(path);
++        const raw = try std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(256 << 20));
++        defer gpa.free(raw);
++
++        var parse_arena = std.heap.ArenaAllocator.init(gpa);
++        defer parse_arena.deinit();
++        const doc = try std.json.parseFromSliceLeaky(std.json.Value, parse_arena.allocator(), raw, .{});
++        if (doc != .object) return error.BadTekken;
++
++        const cfg = doc.object.get("config") orelse return error.BadTekken;
++        if (cfg != .object) return error.BadTekken;
++        const ns_v = cfg.object.get("default_num_special_tokens") orelse return error.BadTekken;
++        const vs_v = cfg.object.get("default_vocab_size") orelse return error.BadTekken;
++        if (ns_v != .integer or vs_v != .integer or ns_v.integer <= 0 or vs_v.integer <= ns_v.integer) return error.BadTekken;
++        tk.num_special = @intCast(ns_v.integer);
++        tk.vocab_size = @intCast(vs_v.integer);
++
++        const st_arr = doc.object.get("special_tokens") orelse return error.BadTekken;
++        if (st_arr != .array or st_arr.array.items.len != tk.num_special) return error.BadTekken;
++        const specials = try a.alloc([]const u8, tk.num_special);
++        const is_ctrl = try a.alloc(bool, tk.num_special);
++        @memset(specials, "");
++        @memset(is_ctrl, true);
++        for (st_arr.array.items) |item| {
++            if (item != .object) return error.BadTekken;
++            const r = item.object.get("rank") orelse return error.BadTekken;
++            const s = item.object.get("token_str") orelse return error.BadTekken;
++            if (r != .integer or s != .string or r.integer < 0 or r.integer >= tk.num_special) return error.BadTekken;
++            const id: u32 = @intCast(r.integer);
++            const dup = try a.dupe(u8, s.string);
++            specials[id] = dup;
++            is_ctrl[id] = if (item.object.get("is_control")) |c| (c == .bool and c.bool) else true;
++            if (dup.len > 0) {
++                try tk.special_by_name.put(a, dup, id);
++                if (dup.len > tk.max_special_len) tk.max_special_len = dup.len;
++            }
++        }
++        tk.specials = specials;
++        tk.special_is_control = is_ctrl;
++
++        const v_arr = doc.object.get("vocab") orelse return error.BadTekken;
++        if (v_arr != .array) return error.BadTekken;
++        const expected_vocab: usize = tk.vocab_size - tk.num_special;
++        if (v_arr.array.items.len < expected_vocab) return error.BadTekken;
++        var total_bytes: usize = 0;
++        for (v_arr.array.items[0..expected_vocab]) |item| {
++            if (item != .object) return error.BadTekken;
++            const tb = item.object.get("token_bytes") orelse return error.BadTekken;
++            if (tb != .string) return error.BadTekken;
++            total_bytes += std.base64.standard.Decoder.calcSizeForSlice(tb.string) catch return error.BadTekken;
++        }
++        const blob = try a.alloc(u8, total_bytes);
++        const tokens = try a.alloc([]const u8, expected_vocab);
++        try tk.ranks.ensureTotalCapacity(a, @intCast(expected_vocab));
++        var at: usize = 0;
++        for (v_arr.array.items[0..expected_vocab], 0..) |item, i| {
++            const r = item.object.get("rank") orelse return error.BadTekken;
++            if (r != .integer or r.integer != @as(i64, @intCast(i))) return error.BadTekken;
++            const tb = item.object.get("token_bytes").?.string;
++            const n = try std.base64.standard.Decoder.calcSizeForSlice(tb);
++            try std.base64.standard.Decoder.decode(blob[at .. at + n], tb);
++            tokens[i] = blob[at .. at + n];
++            tk.ranks.putAssumeCapacity(tokens[i], @intCast(i));
++            at += n;
++        }
++        for (0..256) |b| if (!tk.ranks.contains(&.{@as(u8, @intCast(b))})) return error.BadTekken;
++        tk.tokens = tokens;
++        return tk;
++    }
++
++    pub fn deinit(tk: *Tekken) void {
++        tk.arena.deinit();
++    }
++
++    fn bpe(tk: *const Tekken, a: Allocator, p: []const u8, out: *std.ArrayList(u32)) !void {
++        if (tk.ranks.get(p)) |r| return out.append(a, r + tk.num_special);
++        const none = std.math.maxInt(u32);
++        var starts: std.ArrayList(usize) = .empty;
++        defer starts.deinit(a);
++        var rank: std.ArrayList(u32) = .empty;
++        defer rank.deinit(a);
++        try starts.ensureTotalCapacity(a, p.len + 1);
++        try rank.ensureTotalCapacity(a, p.len);
++        for (0..p.len + 1) |i| starts.appendAssumeCapacity(i);
++        const get = struct {
++            fn f(tt: *const Tekken, pp: []const u8, s: []const usize, i: usize) u32 {
++                return if (i + 2 < s.len) tt.ranks.get(pp[s[i]..s[i + 2]]) orelse none else none;
++            }
++        }.f;
++        for (0..p.len) |i| rank.appendAssumeCapacity(get(tk, p, starts.items, i));
++        while (starts.items.len > 2) {
++            var best: u32 = none;
++            var at: usize = 0;
++            for (rank.items[0 .. starts.items.len - 2], 0..) |r, i| if (r < best) {
++                best = r;
++                at = i;
++            };
++            if (best == none) break;
++            _ = starts.orderedRemove(at + 1);
++            _ = rank.orderedRemove(at + 1);
++            rank.items[at] = get(tk, p, starts.items, at);
++            if (at > 0) rank.items[at - 1] = get(tk, p, starts.items, at - 1);
++        }
++        for (0..starts.items.len - 1) |i| {
++            const r = tk.ranks.get(p[starts.items[i]..starts.items[i + 1]]) orelse return error.UnknownPiece;
++            try out.append(a, r + tk.num_special);
++        }
++    }
++
++    fn ordinary(tk: *const Tekken, a: Allocator, s: []const u8, out: *std.ArrayList(u32)) !void {
++        const txt = Text{ .s = s };
++        var i: usize = 0;
++        while (i < s.len) {
++            if (piece(txt, i)) |e| {
++                try tk.bpe(a, s[i..e], out);
++                i = e;
++            } else i += txt.at(i).?.len;
++        }
++    }
++
++    fn withSpecials(tk: *const Tekken, a: Allocator, s: []const u8, out: *std.ArrayList(u32)) !void {
++        var i: usize = 0;
++        while (i < s.len) {
++            var hit: ?struct { at: usize, id: u32, len: usize } = null;
++            var j = i;
++            while (j < s.len) : (j += 1) {
++                if (s[j] != '<' and s[j] != '[') continue;
++                const rem = s.len - j;
++                const cap = @min(rem, tk.max_special_len);
++                var len = cap;
++                while (len >= 2) : (len -= 1) {
++                    const last = s[j + len - 1];
++                    if (last != '>' and last != ']') continue;
++                    if (tk.special_by_name.get(s[j .. j + len])) |id| {
++                        hit = .{ .at = j, .id = id, .len = len };
++                        break;
++                    }
++                }
++                if (hit != null) break;
++            }
++            const end = if (hit) |h| h.at else s.len;
++            try tk.ordinary(a, s[i..end], out);
++            if (hit) |h| try out.append(a, h.id);
++            i = if (hit) |h| h.at + h.len else s.len;
++        }
++    }
++
++    pub fn encodeAlloc(tk: *const Tekken, a: Allocator, s: []const u8, allow_special: bool) ![]u32 {
++        var out: std.ArrayList(u32) = .empty;
++        errdefer out.deinit(a);
++        if (allow_special) try tk.withSpecials(a, s, &out) else try tk.ordinary(a, s, &out);
++        return out.toOwnedSlice(a);
++    }
++
++    pub fn tokenBytes(tk: *const Tekken, id: u32) ?[]const u8 {
++        if (id < tk.num_special) return tk.specials[id];
++        const idx = id - tk.num_special;
++        return if (idx < tk.tokens.len) tk.tokens[idx] else null;
++    }
++
++    pub fn decodeAlloc(tk: *const Tekken, a: Allocator, ids: []const u32) ![]u8 {
++        var raw: std.ArrayList(u8) = .empty;
++        defer raw.deinit(a);
++        for (ids) |id| {
++            const b = tk.tokenBytes(id) orelse return error.UnknownToken;
++            try raw.appendSlice(a, b);
++        }
++        var out: std.ArrayList(u8) = .empty;
++        errdefer out.deinit(a);
++        try unicode.appendLossy(&out, a, raw.items);
++        return out.toOwnedSlice(a);
++    }
++
++    pub fn tokenString(tk: *const Tekken, a: Allocator, id: u32) ![]u8 {
++        const b = tk.tokenBytes(id) orelse return a.dupe(u8, "");
++        if (id < tk.num_special) return a.dupe(u8, b);
++        var out: std.ArrayList(u8) = .empty;
++        errdefer out.deinit(a);
++        for (b) |byte| try unicode.appendCodepoint(&out, a, steps.byte_chars[byte]);
++        return out.toOwnedSlice(a);
++    }
++};
++
++test "tekken v15 split pattern" {
++    const cases = .{
++        .{ " hello", 6 },
++        .{ "Hello", 5 },
++        .{ "123", 3 },
++        .{ "1234", 1 },
++        .{ "12345", 2 },
++        .{ "123456", 3 },
++        .{ "   x", 2 },
++        .{ "  \n\nx", 4 },
++        .{ " !!\n/x", 5 },
++    };
++    inline for (cases) |c| try std.testing.expectEqual(@as(?usize, c[1]), piece(.{ .s = c[0] }, 0));
++}
+diff --git a/zig/src/core/tokenizer/tokenizer.zig b/zig/src/core/tokenizer/tokenizer.zig
+index c4a864c919..454d5b5d5a 100644
+--- a/zig/src/core/tokenizer/tokenizer.zig
++++ b/zig/src/core/tokenizer/tokenizer.zig
+@@ -1,6 +1,7 @@
+ //! TensorFold tokenizer for HF tokenizer.json files: encode equals tokenizers' encode(text, add_special_tokens=False).
+ const std = @import("std");
+ pub const kimi_tiktoken = @import("tiktoken.zig");
++pub const tekken = @import("tekken.zig");
+ pub const unicode = @import("unicode.zig");
+ const steps = @import("steps.zig");
+ const regex = @import("regex.zig");
+diff --git a/zig/src/families/mistral5/backend.zig b/zig/src/families/mistral5/backend.zig
+new file mode 100644
+index 0000000000..5e6c998913
+--- /dev/null
++++ b/zig/src/families/mistral5/backend.zig
+@@ -0,0 +1,769 @@
++//! Mistral 5 (NemoChonk) Metal execution engine and lanes.backend.Backend adapter.
++const std = @import("std");
++const mtl = @import("metal");
++const lanes = @import("lanes");
++const be = lanes.backend;
++const cfg = @import("config.zig");
++const mdl = @import("model.zig");
++const krn = @import("kernels.zig");
++const Config = cfg.Config;
++const Model = mdl.Model;
++const Kernels = krn.Kernels;
++const Allocator = std.mem.Allocator;
++
++pub const gpu_rows: u32 = 256;
++pub const mqa_splits: u32 = 8;
++pub const dsa_batch_rows: u32 = 32;
++const shared_opts = mtl.ResourceOptions.shared | mtl.ResourceOptions.untracked;
++
++pub const SlotState = struct {
++    stream: ?*lanes.Stream = null,
++    pos: u32 = 0,
++    ssm: mtl.Buffer, // [n_gdp, H, 64, 128] f32
++    conv: mtl.Buffer, // [n_gdp, qkv_c, 3] bf16
++    k_cache: mtl.Buffer, // [n_full_attn, max_ctx, 256] bf16
++    v_cache: mtl.Buffer, // [n_full_attn, max_ctx, 256] bf16
++    ik_cache: mtl.Buffer, // [n_full_attn, max_ctx, 128] bf16
++    logits: mtl.Buffer, // [vocab] f32
++};
++
++pub const Scratch = struct {
++    ids: mtl.Buffer, // [gpu_rows] u32
++    streams: mtl.Buffer, // [gpu_rows, 3, D] bf16
++    normed: mtl.Buffer, // [gpu_rows, D] bf16
++    shortcut: mtl.Buffer, // [gpu_rows, D] bf16
++    qkv_gate: mtl.Buffer, // [gpu_rows, max(gdp_qkv+out, mqa_qkv)] bf16
++    qkv_conv: mtl.Buffer, // [gpu_rows, gdp_qkv] bf16
++    db: mtl.Buffer, // [gpu_rows, H + H*nh] f32
++    attn_out: mtl.Buffer, // [gpu_rows, max(gdp_out, n_heads*256)] bf16
++    upd: mtl.Buffer, // [gpu_rows, D] bf16
++    extra: mtl.Buffer, // [gpu_rows, D] bf16
++    // DSA indexer scratch
++    idx_q_in: mtl.Buffer, // [gpu_rows, D] bf16
++    idx_q: mtl.Buffer, // [gpu_rows, 4*128] bf16
++    idx_k_raw: mtl.Buffer, // [gpu_rows, 128] bf16
++    idx_k: mtl.Buffer, // [gpu_rows, 128] bf16
++    idx_w: mtl.Buffer, // [gpu_rows, 4] f32
++    dsa_scores: mtl.Buffer, // [dsa_batch_rows, max_ctx] u32
++    topk_idx: mtl.Buffer, // [gpu_rows, dsa_topk] u32
++    mqa_part_o: mtl.Buffer, // [n_heads, mqa_splits, 256] f32
++    mqa_part_ml: mtl.Buffer, // [n_heads, mqa_splits, 2] f32
++    // Dense FFN & MoE scratch
++    ffn_mid: mtl.Buffer, // [gpu_rows, hidden_dim] bf16
++    sh_mid: mtl.Buffer, // [gpu_rows, I] bf16
++    router_logits: mtl.Buffer, // [gpu_rows, E] f32
++    topk_ids: mtl.Buffer, // [gpu_rows, topk] u32
++    topk_w: mtl.Buffer, // [gpu_rows, topk] f32
++    plan_slots: mtl.Buffer, // [E, 3] u32
++    plan_nslots: mtl.Buffer, // [1] u32
++    plan_pairs: mtl.Buffer, // [gpu_rows * topk] u32
++    plan_where: mtl.Buffer, // [gpu_rows * topk] u32
++    latent_in: mtl.Buffer, // [gpu_rows, L] bf16
++    moe_mid: mtl.Buffer, // [gpu_rows * topk, I] bf16
++    moe_out: mtl.Buffer, // [gpu_rows * topk, L] bf16
++    latent_out: mtl.Buffer, // [gpu_rows, L] bf16
++    total_bytes: u64 = 0,
++
++    fn mk(dev: mtl.Device, total: *u64, bytes: usize) !mtl.Buffer {
++        const aligned = (bytes + 63) & ~@as(usize, 63);
++        const b = try dev.buffer(@max(aligned, 64), shared_opts);
++        total.* += aligned;
++        return b;
++    }
++
++    pub fn init(dev: mtl.Device, c: *const Config, max_ctx: u32) !Scratch {
++        const R: usize = gpu_rows;
++        const D: usize = c.dim;
++        const qkv_gdp: usize = c.gdpQkvDim() + c.gdpOutDim();
++        const qkv_mqa: usize = c.n_heads * c.head_dim + 2 * c.head_dim;
++        const ao_max: usize = @max(c.gdpOutDim(), c.n_heads * c.head_dim);
++        const pairs: usize = R * c.num_experts_per_tok;
++        const score_stride: usize = if (max_ctx > c.dsa_topk) max_ctx else 16;
++        var tot: u64 = 0;
++        return .{
++            .ids = try mk(dev, &tot, R * 4),
++            .streams = try mk(dev, &tot, R * 3 * D * 2),
++            .normed = try mk(dev, &tot, R * D * 2),
++            .shortcut = try mk(dev, &tot, R * D * 2),
++            .qkv_gate = try mk(dev, &tot, R * @max(qkv_gdp, qkv_mqa) * 2),
++            .qkv_conv = try mk(dev, &tot, R * c.gdpQkvDim() * 2),
++            .db = try mk(dev, &tot, R * (c.gdp_n_heads * (1 + c.gdp_num_householder)) * 4),
++            .attn_out = try mk(dev, &tot, R * ao_max * 2),
++            .upd = try mk(dev, &tot, R * D * 2),
++            .extra = try mk(dev, &tot, R * D * 2),
++            .idx_q_in = try mk(dev, &tot, R * D * 2),
++            .idx_q = try mk(dev, &tot, R * c.dsa_n_heads * c.dsa_head_dim * 2),
++            .idx_k_raw = try mk(dev, &tot, R * c.dsa_head_dim * 2),
++            .idx_k = try mk(dev, &tot, R * c.dsa_head_dim * 2),
++            .idx_w = try mk(dev, &tot, R * c.dsa_n_heads * 4),
++            .dsa_scores = try mk(dev, &tot, @as(usize, dsa_batch_rows) * score_stride * 4),
++            .topk_idx = try mk(dev, &tot, R * c.dsa_topk * 4),
++            .mqa_part_o = try mk(dev, &tot, @as(usize, c.n_heads) * mqa_splits * 256 * 4),
++            .mqa_part_ml = try mk(dev, &tot, @as(usize, c.n_heads) * mqa_splits * 2 * 4),
++            .ffn_mid = try mk(dev, &tot, R * c.hidden_dim * 2),
++            .sh_mid = try mk(dev, &tot, R * c.expert_hidden_dim * 2),
++            .router_logits = try mk(dev, &tot, R * c.num_experts * 4),
++            .topk_ids = try mk(dev, &tot, pairs * 4),
++            .topk_w = try mk(dev, &tot, pairs * 4),
++            .plan_slots = try mk(dev, &tot, @as(usize, c.num_experts) * 3 * 4),
++            .plan_nslots = try mk(dev, &tot, 64),
++            .plan_pairs = try mk(dev, &tot, pairs * 4),
++            .plan_where = try mk(dev, &tot, pairs * 4),
++            .latent_in = try mk(dev, &tot, R * c.expert_latent_dim * 2),
++            .moe_mid = try mk(dev, &tot, pairs * c.expert_hidden_dim * 2),
++            .moe_out = try mk(dev, &tot, pairs * c.expert_latent_dim * 2),
++            .latent_out = try mk(dev, &tot, R * c.expert_latent_dim * 2),
++            .total_bytes = tot,
++        };
++    }
++
++    pub fn deinit(s: *Scratch) void {
++        inline for (@typeInfo(Scratch).@"struct".field_names, @typeInfo(Scratch).@"struct".field_types) |name, T| {
++            if (T == mtl.Buffer) @field(s, name).deinit();
++        }
++    }
++
++    pub fn collect(s: *const Scratch, out: *std.ArrayList(mtl.Buffer), a: Allocator) !void {
++        inline for (@typeInfo(Scratch).@"struct".field_names, @typeInfo(Scratch).@"struct".field_types) |name, T| {
++            if (T == mtl.Buffer) try out.append(a, @field(s, name));
++        }
++    }
++};
++
++pub const Metal = struct {
++    a: Allocator,
++    device: mtl.Device,
++    queue: mtl.Queue,
++    library: mtl.Library,
++    k: Kernels,
++    model: Model,
++    scratch: Scratch,
++    slots: []SlotState,
++    max_ctx: u32,
++    score_stride: u32,
++    resident: mtl.ResidencySet,
++    resident_arr: [1]mtl.ResidencySet,
++    keep_buf: mtl.Buffer,
++    sample_buf: []f32,
++    answers: [4096]struct { handle: u64 = 0, token: u32 = 0 } = @splat(.{}),
++    next: u64 = 0,
++    healthy: std.atomic.Value(bool) = .init(true),
++    state_bytes: u64 = 0,
++
++    pub fn init(a: Allocator, io: std.Io, dir: []const u8, n_streams: u32, max_ctx: u32) !*Metal {
++        if (n_streams == 0 or n_streams > 8 or max_ctx == 0) return error.InvalidMistral5Capacity;
++        const m = try a.create(Metal);
++        errdefer a.destroy(m);
++        const pool = mtl.objc.Pool.push();
++        defer pool.pop();
++
++        const device = try mtl.Device.init();
++        errdefer device.deinit();
++        const queue = try device.queue();
++        errdefer queue.deinit();
++        const library = try mtl.Library.fromSource(device, krn.metal_source, mtl.CompileOptions.mlx());
++        errdefer library.deinit();
++        var k = try Kernels.init(device, library);
++        errdefer k.deinit();
++
++        var model = try Model.load(a, io, device, dir);
++        errdefer model.deinit();
++        const c = model.c;
++        if (max_ctx > c.max_position_embeddings) return error.Mistral5ContextLimit;
++
++        var scratch = try Scratch.init(device, &c, max_ctx);
++        errdefer scratch.deinit();
++
++        const slots = try a.alloc(SlotState, n_streams);
++        errdefer a.free(slots);
++        var state_bytes: u64 = 0;
++        const ssm_bytes = @as(usize, c.n_gdp) * c.gdp_n_heads * 64 * 128 * 4;
++        const conv_bytes = @as(usize, c.n_gdp) * c.gdpQkvDim() * 3 * 2;
++        const kv_bytes = @as(usize, c.n_full_attn) * max_ctx * 256 * 2;
++        const ik_bytes = @as(usize, c.n_full_attn) * max_ctx * 128 * 2;
++        const logit_bytes = @as(usize, c.vocab_size) * 4;
++        for (slots) |*sl| {
++            sl.* = .{
++                .ssm = try device.buffer(@max(ssm_bytes, 64), shared_opts),
++                .conv = try device.buffer(@max(conv_bytes, 64), shared_opts),
++                .k_cache = try device.buffer(@max(kv_bytes, 64), shared_opts),
++                .v_cache = try device.buffer(@max(kv_bytes, 64), shared_opts),
++                .ik_cache = try device.buffer(@max(ik_bytes, 64), shared_opts),
++                .logits = try device.buffer(logit_bytes, shared_opts),
++            };
++            state_bytes += ssm_bytes + conv_bytes + kv_bytes * 2 + ik_bytes + logit_bytes;
++        }
++        const keep_buf = try device.buffer(64, shared_opts);
++        errdefer keep_buf.deinit();
++        const sample_buf = try a.alloc(f32, c.vocab_size);
++        errdefer a.free(sample_buf);
++
++        var bufs: std.ArrayList(mtl.Buffer) = .empty;
++        defer bufs.deinit(a);
++        try model.buffers(&bufs, a);
++        try scratch.collect(&bufs, a);
++        for (slots) |sl| {
++            try bufs.appendSlice(a, &.{ sl.ssm, sl.conv, sl.k_cache, sl.v_cache, sl.ik_cache, sl.logits });
++        }
++        try bufs.append(a, keep_buf);
++        const resident = try device.residencySet(bufs.items.len);
++        errdefer resident.deinit();
++        for (bufs.items) |b| resident.add(b);
++        resident.commit();
++        queue.addResidencySet(resident);
++
++        m.* = .{
++            .a = a,
++            .device = device,
++            .queue = queue,
++            .library = library,
++            .k = k,
++            .model = model,
++            .scratch = scratch,
++            .slots = slots,
++            .max_ctx = max_ctx,
++            .score_stride = if (max_ctx > c.dsa_topk) max_ctx else 16,
++            .resident = resident,
++            .resident_arr = .{resident},
++            .keep_buf = keep_buf,
++            .sample_buf = sample_buf,
++            .state_bytes = state_bytes,
++        };
++        return m;
++    }
++
++    pub fn deinit(m: *Metal) void {
++        m.queue.removeResidencySet(m.resident);
++        m.resident.deinit();
++        m.keep_buf.deinit();
++        m.a.free(m.sample_buf);
++        for (m.slots) |sl| {
++            sl.ssm.deinit();
++            sl.conv.deinit();
++            sl.k_cache.deinit();
++            sl.v_cache.deinit();
++            sl.ik_cache.deinit();
++            sl.logits.deinit();
++        }
++        m.a.free(m.slots);
++        m.scratch.deinit();
++        m.model.deinit();
++        m.k.deinit();
++        m.library.deinit();
++        m.queue.deinit();
++        m.device.deinit();
++        m.a.destroy(m);
++    }
++
++    pub fn resetSlot(m: *Metal, slot: u32) void {
++        const sl = &m.slots[slot];
++        sl.pos = 0;
++        const c = &m.model.c;
++        const ssm_bytes = @as(usize, c.n_gdp) * c.gdp_n_heads * 64 * 128 * 4;
++        const conv_bytes = @as(usize, c.n_gdp) * c.gdpQkvDim() * 3 * 2;
++        @memset(sl.ssm.contents()[0..ssm_bytes], 0);
++        @memset(sl.conv.contents()[0..conv_bytes], 0);
++    }
++
++    pub fn forwardSlot(m: *Metal, slot: u32, ids: []const u32, need_logits: bool) !void {
++        if (!m.healthy.load(.acquire)) return error.Mistral5EngineFailed;
++        const rows: u32 = @intCast(ids.len);
++        if (rows == 0 or rows > gpu_rows) return error.InvalidMistral5Rows;
++        const sl = &m.slots[slot];
++        const pos = sl.pos;
++        const c = &m.model.c;
++        if (pos + rows > m.max_ctx) return error.Mistral5ContextLimit;
++        for (ids) |id| if (id >= c.vocab_size) return error.Mistral5TokenOutOfRange;
++
++        @memcpy(m.scratch.ids.slice(u32, rows), ids);
++
++        const pool = mtl.objc.Pool.push();
++        defer pool.pop();
++        const cb = m.queue.commandBuffer();
++        const e = cb.compute(.serial);
++        const k = &m.k;
++        const sc = &m.scratch;
++        const D = c.dim;
++
++        // 1. Embed into 3-stream wide residual
++        e.setPipeline(k.embed_wide);
++        e.setBuffer(sc.ids, 0, 0);
++        e.setBuffer(m.model.embed, 0, 1);
++        e.setBuffer(sc.streams, 0, 2);
++        e.setValue(krn.EmbedArgs{ .rows = rows, .D = D }, 3);
++        e.dispatchGroups(mtl.Size.of((D / 8 + 31) / 32, rows, 1), mtl.Size.of(32, 1, 1));
++
++        const ssm_layer_bytes = @as(usize, c.gdp_n_heads) * 64 * 128 * 4;
++        const conv_layer_bytes = @as(usize, c.gdpQkvDim()) * 3 * 2;
++        const kv_layer_bytes = @as(usize, m.max_ctx) * 256 * 2;
++        const ik_layer_bytes = @as(usize, m.max_ctx) * 128 * 2;
++
++        // 2. 40 hybrid decoder blocks
++        for (c.blockSlice(), 0..) |spec, bi| {
++            const bw = &m.model.blocks[bi];
++
++            // Pre-mixer read+norm
++            encodeWideRead(k, e, sc.streams, bw.attn_norm, sc.normed, rows, D, bw.attn_conn.read, c.norm_eps);
++
++            // Shortcut MoE read+norm BEFORE mixer writes to residual streams!
++            if (spec.ffn_kind == .moe) {
++                const mw = &bw.ffn.moe;
++                encodeWideRead(k, e, sc.streams, mw.shortcut_norm, sc.shortcut, rows, D, mw.shortcut_read, c.norm_eps);
++            }
++
++            // Mixer
++            if (spec.is_full_attn) {
++                const fw = &bw.mixer.full;
++                const qd = c.n_heads * 256;
++                const qkv_dim = qd + 512;
++                k.linear(e, .{ .buf = sc.normed }, .{ .buf = fw.wqkv }, .{ .buf = sc.qkv_gate }, false, rows, qkv_dim, D, 0, 0, 0, 0);
++
++                // Indexer k is always computed and cached so later tokens past topk see earlier keys.
++                const iw = &fw.indexer;
++                k.linear(e, .{ .buf = sc.normed }, .{ .buf = iw.wk }, .{ .buf = sc.idx_k_raw }, false, rows, 128, D, 0, 0, 0, 0);
++                k.layerNorm(e, .{ .buf = sc.idx_k_raw }, .{ .buf = iw.k_norm_w }, .{ .buf = iw.k_norm_b }, .{ .buf = sc.idx_k }, rows, 128, 128, 128, c.dsa_norm_eps);
++
++                const ko = @as(usize, spec.attn_idx) * kv_layer_bytes;
++                const iko = @as(usize, spec.attn_idx) * ik_layer_bytes;
++                e.setPipeline(k.kv_store);
++                e.setBuffer(sc.qkv_gate, 0, 0);
++                e.setBuffer(sc.idx_k, 0, 1);
++                e.setBuffer(sl.k_cache, ko, 2);
++                e.setBuffer(sl.v_cache, ko, 3);
++                e.setBuffer(sl.ik_cache, iko, 4);
++                e.setValue(krn.KvStoreArgs{ .rows = rows, .pos = pos, .qkv_stride = qkv_dim, .q_dim = qd }, 5);
++                e.dispatchGroups(mtl.Size.of(1, rows, 1), mtl.Size.of(256, 1, 1));
++
++                // Run DSA indexer top-k only when any row has kv_len > topk.
++                if (pos + rows > c.dsa_topk) {
++                    k.layerNorm(e, .{ .buf = sc.normed }, .{ .buf = iw.q_in_norm_w }, .{ .buf = iw.q_in_norm_b }, .{ .buf = sc.idx_q_in }, rows, D, D, D, c.dsa_norm_eps);
++                    k.linear(e, .{ .buf = sc.idx_q_in }, .{ .buf = iw.wq_b }, .{ .buf = sc.idx_q }, false, rows, 512, D, 0, 0, 0, 0);
++                    k.linear(e, .{ .buf = sc.normed }, .{ .buf = iw.weights_proj }, .{ .buf = sc.idx_w }, true, rows, 4, D, 0, 0, 0, 0);
++
++                    var roff: u32 = 0;
++                    while (roff < rows) : (roff += dsa_batch_rows) {
++                        const br = @min(dsa_batch_rows, rows - roff);
++                        const max_kv = pos + roff + br;
++                        if (max_kv <= c.dsa_topk) continue;
++                        e.setPipeline(k.dsa_scores);
++                        e.setBuffer(sc.idx_q, 0, 0);
++                        e.setBuffer(sc.idx_w, 0, 1);
++                        e.setBuffer(sl.ik_cache, iko, 2);
++                        e.setBuffer(sc.dsa_scores, 0, 3);
++                        e.setValue(krn.DsaScoreArgs{ .rows = br, .pos = pos, .row_off = roff, .stride = m.score_stride }, 4);
++                        e.dispatchGroups(mtl.Size.of((max_kv + 3) / 4, br, 1), mtl.Size.of(128, 1, 1));
++
++                        e.setPipeline(k.dsa_topk);
++                        e.setBuffer(sc.dsa_scores, 0, 0);
++                        e.setBuffer(sc.topk_idx, 0, 1);
++                        e.setValue(krn.DsaTopkArgs{ .rows = br, .pos = pos, .row_off = roff, .stride = m.score_stride, .topk = c.dsa_topk }, 2);
++                        e.dispatchGroups(mtl.Size.of(br, 1, 1), mtl.Size.of(256, 1, 1));
++                    }
++                }
++
++                const scale: f32 = 1.0 / @sqrt(@as(f32, @floatFromInt(c.head_dim)));
++                const mqa_args: krn.MqaArgs = .{ .rows = rows, .pos = pos, .n_heads = c.n_heads, .qkv_stride = qkv_dim, .topk = c.dsa_topk, .splits = mqa_splits, .scale = scale };
++                if (rows == 1) {
++                    e.setPipeline(k.mqa_split);
++                    e.setBuffer(sc.qkv_gate, 0, 0);
++                    e.setBuffer(sl.k_cache, ko, 1);
++                    e.setBuffer(sl.v_cache, ko, 2);
++                    e.setBuffer(sc.topk_idx, 0, 3);
++                    e.setBuffer(sc.mqa_part_o, 0, 4);
++                    e.setBuffer(sc.mqa_part_ml, 0, 5);
++                    e.setValue(mqa_args, 6);
++                    e.dispatchGroups(mtl.Size.of(c.n_heads, mqa_splits, 1), mtl.Size.of(256, 1, 1));
++
++                    e.setPipeline(k.mqa_merge);
++                    e.setBuffer(sc.mqa_part_o, 0, 0);
++                    e.setBuffer(sc.mqa_part_ml, 0, 1);
++                    e.setBuffer(sc.attn_out, 0, 2);
++                    e.setValue(mqa_args, 3);
++                    e.dispatchGroups(mtl.Size.of(c.n_heads, 1, 1), mtl.Size.of(256, 1, 1));
++                } else {
++                    e.setPipeline(k.mqa_attn);
++                    e.setBuffer(sc.qkv_gate, 0, 0);
++                    e.setBuffer(sl.k_cache, ko, 1);
++                    e.setBuffer(sl.v_cache, ko, 2);
++                    e.setBuffer(sc.topk_idx, 0, 3);
++                    e.setBuffer(sc.attn_out, 0, 4);
++                    e.setValue(mqa_args, 5);
++                    e.dispatchGroups(mtl.Size.of(c.n_heads, rows, 1), mtl.Size.of(256, 1, 1));
++                }
++                k.linear(e, .{ .buf = sc.attn_out }, .{ .buf = fw.wo }, .{ .buf = sc.upd }, false, rows, D, qd, 0, 0, 0, 0);
++            } else {
++                const gw = &bw.mixer.gdp;
++                const qkv_c = c.gdpQkvDim();
++                const od = c.gdpOutDim();
++                const tot_qkv = qkv_c + od;
++                const db_dim = c.gdp_n_heads * (1 + c.gdp_num_householder);
++                k.linear(e, .{ .buf = sc.normed }, .{ .buf = gw.wqkv_gate }, .{ .buf = sc.qkv_gate }, false, rows, tot_qkv, D, 0, 0, 0, 0);
++                k.linear(e, .{ .buf = sc.normed }, .{ .buf = gw.w_decay_beta }, .{ .buf = sc.db }, true, rows, db_dim, D, 0, 0, 0, 0);
++
++                const co = @as(usize, spec.attn_idx) * conv_layer_bytes;
++                const so = @as(usize, spec.attn_idx) * ssm_layer_bytes;
++
++                e.setPipeline(k.conv1d_silu);
++                e.setBuffer(sc.qkv_gate, 0, 0);
++                e.setBuffer(gw.conv1d, 0, 1);
++                e.setBuffer(sl.conv, co, 2);
++                e.setBuffer(sc.qkv_conv, 0, 3);
++                e.setValue(krn.ConvArgs{ .rows = rows, .C = qkv_c, .qkv_stride = tot_qkv }, 4);
++                e.dispatchGroups(mtl.Size.of((qkv_c + 255) / 256, 1, 1), mtl.Size.of(256, 1, 1));
++
++                e.setPipeline(k.gdp_recur);
++                e.setBuffer(sc.qkv_conv, 0, 0);
++                e.setBuffer(sc.db, 0, 1);
++                e.setBuffer(gw.a_log, 0, 2);
++                e.setBuffer(gw.dt_bias, 0, 3);
++                e.setBuffer(sl.ssm, so, 4);
++                e.setBuffer(sc.attn_out, 0, 5);
++                e.setValue(krn.GdpArgs{
++                    .rows = rows,
++                    .n_heads = c.gdp_n_heads,
++                    .num_hh = c.gdp_num_householder,
++                    .q_dim = c.gdpQDim(),
++                    .k_dim = c.gdpKDim(),
++                    .qkv_c = qkv_c,
++                    .db_stride = db_dim,
++                }, 6);
++                e.dispatchGroups(mtl.Size.of(4, c.gdp_n_heads, 1), mtl.Size.of(128, 1, 1));
++
++                e.setPipeline(k.rmsnorm_gated);
++                e.setBuffer(sc.attn_out, 0, 0);
++                e.setBuffer(sc.qkv_gate, 0, 1);
++                e.setBuffer(gw.o_norm, 0, 2);
++                e.setValue(krn.GatedNormArgs{ .rows = rows, .n_heads = c.gdp_n_heads, .qkv_stride = tot_qkv, .gate_off = qkv_c, .eps = c.norm_eps }, 3);
++                e.dispatchGroups(mtl.Size.of(c.gdp_n_heads, rows, 1), mtl.Size.of(64, 1, 1));
++
++                k.linear(e, .{ .buf = sc.attn_out }, .{ .buf = gw.wo }, .{ .buf = sc.upd }, false, rows, D, od, 0, 0, 0, 0);
++            }
++
++            // Write mixer update to wide residual streams
++            encodeWideWrite(k, e, sc.streams, sc.upd, sc.upd, false, rows, D, bw.attn_conn);
++
++            // Optional FFN
++            switch (bw.ffn) {
++                .none => {},
++                .dense => |*dw| {
++                    encodeWideRead(k, e, sc.streams, dw.norm, sc.normed, rows, D, dw.conn.read, c.norm_eps);
++                    k.linear(e, .{ .buf = sc.normed }, .{ .buf = dw.w1 }, .{ .buf = sc.ffn_mid }, false, rows, c.hidden_dim, D, 0, 0, krn.lin_act, c.clamp_scale);
++                    k.linear(e, .{ .buf = sc.ffn_mid }, .{ .buf = dw.w2 }, .{ .buf = sc.upd }, false, rows, D, c.hidden_dim, 0, 0, 0, 0);
++                    encodeWideWrite(k, e, sc.streams, sc.upd, sc.upd, false, rows, D, dw.conn);
++                },
++                .moe => |*mw| {
++                    const E = c.num_experts;
++                    const topk = c.num_experts_per_tok;
++                    const L = c.expert_latent_dim;
++                    const I = c.expert_hidden_dim;
++
++                    // Shared expert reads updated wide residual
++                    encodeWideRead(k, e, sc.streams, mw.norm, sc.normed, rows, D, mw.conn.read, c.norm_eps);
++                    k.linear(e, .{ .buf = sc.normed }, .{ .buf = mw.sh_w1 }, .{ .buf = sc.sh_mid }, false, rows, I, D, 0, 0, krn.lin_act, c.clamp_scale);
++                    k.linear(e, .{ .buf = sc.sh_mid }, .{ .buf = mw.sh_w2 }, .{ .buf = sc.extra }, false, rows, D, I, 0, 0, 0, 0);
++
++                    // Routed experts read pre-mixer shortcut!
++                    k.linear(e, .{ .buf = sc.shortcut }, .{ .buf = mw.gate }, .{ .buf = sc.router_logits }, true, rows, E, D, 0, 0, 0, 0);
++                    k.linear(e, .{ .buf = sc.shortcut }, .{ .buf = mw.down_proj }, .{ .buf = sc.latent_in }, false, rows, L, D, 0, 0, 0, 0);
++
++                    e.setPipeline(k.route_topk);
++                    e.setBuffer(sc.router_logits, 0, 0);
++                    e.setBuffer(mw.router_biases, 0, 1);
++                    e.setBuffer(sc.topk_ids, 0, 2);
++                    e.setBuffer(sc.topk_w, 0, 3);
++                    e.setValue(krn.RouteArgs{ .rows = rows, .E = E, .topk = topk, .routed_scale = c.routed_scale }, 4);
++                    e.dispatchGroups(mtl.Size.of(rows, 1, 1), mtl.Size.of(512, 1, 1));
++
++                    const use_grp = rows > 1;
++                    if (!use_grp) {
++                        e.setPipeline(k.mxfp4_mv1_w1);
++                        e.setBuffer(sc.latent_in, 0, 0);
++                        e.setBuffer(mw.e_w1_q, 0, 1);
++                        e.setBuffer(mw.e_w1_s, 0, 2);
++                        e.setBuffer(sc.topk_ids, 0, 3);
++                        e.setBuffer(sc.moe_mid, 0, 4);
++                        e.setValue(krn.Mxfp4Args{ .K = L, .N = I, .topk = topk, .clamp_scale = c.clamp_scale }, 5);
++                        e.dispatchGroups(mtl.Size.of((I + 15) / 16, topk, 1), mtl.Size.of(128, 1, 1));
++
++                        e.setPipeline(k.mxfp4_mv1_w2);
++                        e.setBuffer(sc.moe_mid, 0, 0);
++                        e.setBuffer(mw.e_w2_q, 0, 1);
++                        e.setBuffer(mw.e_w2_s, 0, 2);
++                        e.setBuffer(sc.topk_ids, 0, 3);
++                        e.setBuffer(sc.moe_out, 0, 4);
++                        e.setValue(krn.Mxfp4Args{ .K = I, .N = L, .topk = topk, .clamp_scale = 0 }, 5);
++                        e.dispatchGroups(mtl.Size.of((L + 15) / 16, topk, 1), mtl.Size.of(128, 1, 1));
++                    } else {
++                        e.setPipeline(k.route_plan);
++                        e.setBuffer(sc.topk_ids, 0, 0);
++                        e.setBuffer(sc.plan_slots, 0, 1);
++                        e.setBuffer(sc.plan_nslots, 0, 2);
++                        e.setBuffer(sc.plan_pairs, 0, 3);
++                        e.setBuffer(sc.plan_where, 0, 4);
++                        e.setValue(krn.PlanArgs{ .pairs = rows * topk, .E = E }, 5);
++                        e.dispatchGroups(mtl.Size.of(1, 1, 1), mtl.Size.of(512, 1, 1));
++
++                        e.setPipeline(k.mxfp4_grp_w1);
++                        e.setBuffer(sc.latent_in, 0, 0);
++                        e.setBuffer(mw.e_w1_q, 0, 1);
++                        e.setBuffer(mw.e_w1_s, 0, 2);
++                        e.setBuffer(sc.plan_slots, 0, 3);
++                        e.setBuffer(sc.plan_nslots, 0, 4);
++                        e.setBuffer(sc.plan_pairs, 0, 5);
++                        e.setBuffer(sc.moe_mid, 0, 6);
++                        e.setValue(krn.Mxfp4Args{ .K = L, .N = I, .topk = topk, .clamp_scale = c.clamp_scale }, 7);
++                        e.dispatchGroups(mtl.Size.of((I + 15) / 16, E, 1), mtl.Size.of(128, 1, 1));
++
++                        e.setPipeline(k.mxfp4_grp_w2);
++                        e.setBuffer(sc.moe_mid, 0, 0);
++                        e.setBuffer(mw.e_w2_q, 0, 1);
++                        e.setBuffer(mw.e_w2_s, 0, 2);
++                        e.setBuffer(sc.plan_slots, 0, 3);
++                        e.setBuffer(sc.plan_nslots, 0, 4);
++                        e.setBuffer(sc.plan_pairs, 0, 5);
++                        e.setBuffer(sc.moe_out, 0, 6);
++                        e.setValue(krn.Mxfp4Args{ .K = I, .N = L, .topk = topk, .clamp_scale = 0 }, 7);
++                        e.dispatchGroups(mtl.Size.of((L + 15) / 16, E, 1), mtl.Size.of(128, 1, 1));
++                    }
++
++                    e.setPipeline(k.moe_combine_norm);
++                    e.setBuffer(sc.moe_out, 0, 0);
++                    e.setBuffer(sc.topk_w, 0, 1);
++                    e.setBuffer(sc.plan_where, 0, 2);
++                    e.setBuffer(mw.routed_norm, 0, 3);
++                    e.setBuffer(sc.latent_out, 0, 4);
++                    e.setValue(krn.CombineArgs{ .rows = rows, .D = L, .topk = topk, .use_where = @intFromBool(use_grp), .eps = c.norm_eps }, 5);
++                    e.dispatchGroups(mtl.Size.of(rows, 1, 1), mtl.Size.of(256, 1, 1));
++
++                    k.linear(e, .{ .buf = sc.latent_out }, .{ .buf = mw.up_proj }, .{ .buf = sc.upd }, false, rows, D, L, 0, 0, 0, 0);
++                    encodeWideWrite(k, e, sc.streams, sc.upd, sc.extra, true, rows, D, mw.conn);
++                },
++            }
++        }
++
++        // 3. Final readout + LM head (FP32 logits) for the last row only
++        if (need_logits) {
++            const last_off = @as(usize, rows - 1) * 3 * D * 2;
++            e.setPipeline(k.wide_read_norm);
++            e.setBuffer(sc.streams, last_off, 0);
++            e.setBuffer(m.model.norm, 0, 1);
++            e.setBuffer(sc.normed, 0, 2);
++            e.setValue(krn.WideReadArgs{
++                .rows = 1,
++                .D = D,
++                .r0 = m.model.readout[0],
++                .r1 = m.model.readout[1],
++                .r2 = m.model.readout[2],
++                .eps = c.norm_eps,
++            }, 3);
++            e.dispatchGroups(mtl.Size.of(1, 1, 1), mtl.Size.of(256, 1, 1));
++            k.linear(e, .{ .buf = sc.normed }, .{ .buf = m.model.lm_head }, .{ .buf = sl.logits }, true, 1, c.vocab_size, D, 0, 0, 0, 0);
++        }
++
++        e.end();
++        cb.commit();
++        cb.wait();
++        if (cb.failure()) |msg| {
++            std.log.err("mistral5: Metal command buffer failed: {s}", .{msg});
++            m.healthy.store(false, .release);
++            return error.Mistral5GpuFailed;
++        }
++        sl.pos = pos + rows;
++    }
++
++    pub fn slotLogits(m: *Metal, slot: u32) []f32 {
++        return m.slots[slot].logits.slice(f32, m.model.c.vocab_size);
++    }
++
++    pub fn facts(m: *const Metal) lanes.Model {
++        return .{ .exact_width = 1, .hidden_rows = false, .batch_rows = gpu_rows, .max_streams = @intCast(m.slots.len), .streams_exact = false, .copy_drafts = false };
++    }
++
++    pub fn backend(m: *Metal) be.Backend {
++        return .{ .ptr = m, .chunk_invariant = false, .vtable = &.{
++            .prefill = prefill,
++            .prefill_step = step,
++            .cancel_prefill = cancelPrefill,
++            .reports_fill = true,
++            .first = first,
++            .first_masked = firstMasked,
++            .queue = queueOne,
++            .read = read,
++            .verify = verify,
++            .keep = keep,
++            .draft = draft,
++            .held = held,
++            .release = release,
++        } };
++    }
++
++    fn self(ptr: *anyopaque) *Metal {
++        return @ptrCast(@alignCast(ptr));
++    }
++
++    fn find(m: *Metal, s: *lanes.Stream) !u32 {
++        for (m.slots, 0..) |sl, i| if (sl.stream == s) return @intCast(i);
++        return error.UnknownMistral5Stream;
++    }
++
++    fn acquire(m: *Metal, s: *lanes.Stream) !u32 {
++        if (!m.healthy.load(.acquire)) return error.Mistral5EngineFailed;
++        if (s.prompt_len == 0 or s.prompt_len > m.max_ctx or s.max_new > m.max_ctx - s.prompt_len) return error.Mistral5ContextLimit;
++        if (s.images.len > 0 or s.embedding != null) return error.Mistral5TextOnly;
++        if (s.logprobs != null or s.prompt_logprobs != null) return error.Mistral5LogprobsUnsupported;
++        for (s.prompt()) |id| if (id >= m.model.c.vocab_size) return error.Mistral5TokenOutOfRange;
++        for (m.slots, 0..) |*sl, i| if (sl.stream == null) {
++            m.resetSlot(@intCast(i));
++            sl.stream = s;
++            s.cached = 0;
++            s.fill_at.store(0, .release);
++            return @intCast(i);
++        };
++        return error.Mistral5NoStreamSlot;
++    }
++
++    fn prefill(ptr: *anyopaque, s: *lanes.Stream) !void {
++        while (!try step(ptr, s, 0)) {}
++    }
++
++    fn step(ptr: *anyopaque, s: *lanes.Stream, max_rows: u32) !bool {
++        const m = self(ptr);
++        const slot = m.find(s) catch try m.acquire(s);
++        const pos = m.slots[slot].pos;
++        if (s.isCancelled()) return error.Cancelled;
++        if (pos == s.prompt_len) return true;
++        const limit = if (max_rows == 0) gpu_rows else @min(gpu_rows, max_rows);
++        const end = @min(s.prompt_len, pos + limit);
++        const rows: u32 = @intCast(end - pos);
++        const is_last = (end == s.prompt_len);
++        try m.forwardSlot(slot, s.prompt()[pos..end], is_last);
++        lanes.prefill_widths.completed(m.a, s, rows);
++        s.fill_at.store(@intCast(end), .release);
++        return is_last;
++    }
++
++    fn cancelPrefill(_: *anyopaque, _: *lanes.Stream) !void {}
++
++    fn draw(m: *Metal, s: *lanes.Stream, slot: u32, pos: u64, mask: []const u32) !u32 {
++        const raw = m.slotLogits(slot);
++        const need_sample = if (s.sampling) |samp| samp.temperature > 0 else false;
++        if (!need_sample and mask.len == 0) return greedy(raw);
++        @memcpy(m.sample_buf, raw);
++        if (mask.len > 0) {
++            for (m.sample_buf, 0..) |*v, i| {
++                if (!lanes.grammar.allows(mask, i)) v.* = -std.math.inf(f32);
++            }
++        }
++        if (need_sample) return lanes.gpu_full.sample(m.a, m.sample_buf, s.sampling.?, @intCast(pos), null);
++        return greedy(m.sample_buf);
++    }
++
++    fn answer(m: *Metal, token: u32) !u64 {
++        m.next = try std.math.add(u64, m.next, 1);
++        m.answers[m.next % m.answers.len] = .{ .handle = m.next, .token = token };
++        return m.next;
++    }
++
++    fn first(ptr: *anyopaque, s: *lanes.Stream, pos: u64) !u64 {
++        return firstMasked(ptr, s, pos, &.{});
++    }
++
++    fn firstMasked(ptr: *anyopaque, s: *lanes.Stream, pos: u64, mask: []const u32) !u64 {
++        const m = self(ptr);
++        const slot = try m.find(s);
++        if (pos != m.slots[slot].pos) return error.Mistral5Position;
++        return m.answer(try m.draw(s, slot, pos, mask));
++    }
++
++    fn queueOne(ptr: *anyopaque, s: *lanes.Stream, feed: be.Feed, pos: u64) !u64 {
++        const m = self(ptr);
++        const slot = try m.find(s);
++        if (pos != @as(u64, m.slots[slot].pos) + 1) return error.Mistral5Position;
++        const tok = switch (feed) {
++            .value => |id| id,
++            .handle => |h| try read(ptr, h),
++        };
++        try m.forwardSlot(slot, &.{tok}, true);
++        return m.answer(try m.draw(s, slot, pos, &.{}));
++    }
++
++    fn read(ptr: *anyopaque, handle: u64) !u32 {
++        const m = self(ptr);
++        const v = m.answers[handle % m.answers.len];
++        if (handle == 0 or v.handle != handle) return error.Mistral5StaleDraw;
++        return v.token;
++    }
++
++    fn verify(ptr: *anyopaque, windows: []const be.Window, out: []be.Verified) !void {
++        const m = self(ptr);
++        if (windows.len != out.len) return error.Mistral5Window;
++        const vocab = m.model.c.vocab_size;
++        const words = (vocab + 31) / 32;
++        for (windows, out) |w, o| {
++            if (w.rows() != 1 or w.parents != null or w.held != 0 or o.sampled.len != 1 or o.drafts.len != 0) return error.Mistral5Window;
++            const slot = try m.find(w.stream);
++            if (w.positions[0] != @as(u64, m.slots[slot].pos) + 1) return error.Mistral5Position;
++            try m.forwardSlot(slot, &.{w.pending}, true);
++            const mask = if (w.masks.len >= words) w.masks[0..words] else &.{};
++            o.sampled[0] = try m.draw(w.stream, slot, w.positions[0], mask);
++        }
++    }
++
++    fn keep(_: *anyopaque, windows: []const be.Window, paths: []const []const u32) !void {
++        if (windows.len != paths.len) return error.Mistral5Window;
++        for (paths) |p| if (p.len != 1 or p[0] != 0) return error.Mistral5Window;
++    }
++
++    fn draft(_: *anyopaque, requests: []const be.DraftRequest) !void {
++        for (requests) |r| if (r.depth != 0) return error.Mistral5NoDraftHead;
++    }
++
++    fn held(_: *anyopaque, _: *lanes.Stream, out: []u32) !void {
++        if (out.len != 0) return error.Mistral5NoDraftHead;
++    }
++
++    fn release(ptr: *anyopaque, s: *lanes.Stream) void {
++        const m = self(ptr);
++        const slot = m.find(s) catch return;
++        m.slots[slot].stream = null;
++        m.slots[slot].pos = 0;
++    }
++};
++
++fn encodeWideRead(k: *const Kernels, e: mtl.ComputeEncoder, streams: mtl.Buffer, norm_w: mtl.Buffer, out: mtl.Buffer, rows: u32, D: u32, r: [3]f32, eps: f32) void {
++    e.setPipeline(k.wide_read_norm);
++    e.setBuffer(streams, 0, 0);
++    e.setBuffer(norm_w, 0, 1);
++    e.setBuffer(out, 0, 2);
++    e.setValue(krn.WideReadArgs{ .rows = rows, .D = D, .r0 = r[0], .r1 = r[1], .r2 = r[2], .eps = eps }, 3);
++    e.dispatchGroups(mtl.Size.of(rows, 1, 1), mtl.Size.of(256, 1, 1));
++}
++
++fn encodeWideWrite(k: *const Kernels, e: mtl.ComputeEncoder, streams: mtl.Buffer, upd: mtl.Buffer, extra: mtl.Buffer, has_extra: bool, rows: u32, D: u32, conn: mdl.WideConn) void {
++    e.setPipeline(k.wide_write);
++    e.setBuffer(streams, 0, 0);
++    e.setBuffer(upd, 0, 1);
++    e.setBuffer(extra, 0, 2);
++    e.setValue(krn.WideWriteArgs{
++        .rows = rows,
++        .D = D,
++        .has_extra = @intFromBool(has_extra),
++        .w0 = conn.write[0],
++        .w1 = conn.write[1],
++        .w2 = conn.write[2],
++        .t0 = conn.ret[0],
++        .t1 = conn.ret[1],
++        .t2 = conn.ret[2],
++    }, 3);
++    e.dispatchGroups(mtl.Size.of((D + 255) / 256, rows, 1), mtl.Size.of(256, 1, 1));
++}
++
++pub fn greedy(values: []const f32) u32 {
++    var best: f32 = -std.math.inf(f32);
++    var id: u32 = 0;
++    for (values, 0..) |v, i| if (v > best) {
++        best = v;
++        id = @intCast(i);
++    };
++    return id;
++}
+diff --git a/zig/src/families/mistral5/config.zig b/zig/src/families/mistral5/config.zig
+new file mode 100644
+index 0000000000..9ed8c76f8c
+--- /dev/null
++++ b/zig/src/families/mistral5/config.zig
+@@ -0,0 +1,240 @@
++//! Mistral 5 (NemoChonk) architecture config parsed from params.json.
++const std = @import("std");
++const Allocator = std.mem.Allocator;
++
++pub const FfnKind = enum(u8) { none, dense, moe };
++
++pub const BlockSpec = struct {
++    mixer_sublayer: u32,
++    ffn_sublayer: u32, // same as mixer_sublayer for moe, mixer_sublayer + 1 for dense
++    is_full_attn: bool, // '*' = DSA sparse MQA, 'M' = Gated DeltaProduct (GDP)
++    attn_idx: u32, // index among full-attention (or gdp) layers
++    ffn_kind: FfnKind,
++    moe_idx: u32,
++    has_indexer: bool,
++};
++
++pub const Config = struct {
++    dim: u32 = 3072,
++    n_sublayers: u32 = 72,
++    head_dim: u32 = 256,
++    hidden_dim: u32 = 12288,
++    n_heads: u32 = 16,
++    n_kv_heads: u32 = 1,
++    norm_eps: f32 = 1e-5,
++    vocab_size: u32 = 262144,
++    max_position_embeddings: u32 = 1048576,
++    clamp_scale: f32 = 16.0,
++
++    // DSA sparse MQA
++    dsa_topk: u32 = 2048,
++    dsa_n_heads: u32 = 4,
++    dsa_head_dim: u32 = 128,
++    dsa_norm_eps: f32 = 1e-6,
++
++    // MoE
++    num_experts: u32 = 512,
++    num_experts_per_tok: u32 = 10,
++    routed_scale: f32 = 3.16,
++    expert_hidden_dim: u32 = 4096,
++    expert_latent_dim: u32 = 768,
++    num_shared_experts: u32 = 1,
++
++    // GDP linear attention
++    gdp_n_heads: u32 = 24,
++    gdp_qk_head_dim: u32 = 128,
++    gdp_v_head_dim: u32 = 64,
++    gdp_conv_kernel: u32 = 4,
++    gdp_num_householder: u32 = 3,
++
++    // Wide residual
++    num_residuals: u32 = 3,
++    max_forget: f32 = 0.1,
++
++    // Derived counts
++    n_blocks: u32 = 0,
++    n_gdp: u32 = 0,
++    n_full_attn: u32 = 0,
++    n_moe: u32 = 0,
++    n_dense: u32 = 0,
++    blocks: [128]BlockSpec = undefined,
++
++    pub fn blockSlice(c: *const Config) []const BlockSpec {
++        return c.blocks[0..c.n_blocks];
++    }
++
++    pub fn gdpQDim(c: *const Config) u32 {
++        return c.gdp_n_heads * c.gdp_qk_head_dim;
++    }
++
++    pub fn gdpKDim(c: *const Config) u32 {
++        return c.gdp_n_heads * c.gdp_num_householder * c.gdp_qk_head_dim;
++    }
++
++    pub fn gdpVDim(c: *const Config) u32 {
++        return c.gdp_n_heads * c.gdp_num_householder * c.gdp_v_head_dim;
++    }
++
++    pub fn gdpQkvDim(c: *const Config) u32 {
++        return c.gdpQDim() + c.gdpKDim() + c.gdpVDim();
++    }
++
++    pub fn gdpOutDim(c: *const Config) u32 {
++        return c.gdp_n_heads * c.gdp_v_head_dim;
++    }
++
++    pub fn kvBytesPerToken(c: *const Config) u64 {
++        // Per full-attention layer: K (head_dim bf16) + V (head_dim bf16) + indexer K (dsa_head_dim bf16)
++        const per_layer: u64 = (@as(u64, c.n_kv_heads) * c.head_dim * 2 + c.dsa_head_dim) * 2;
++        return per_layer * c.n_full_attn;
++    }
++
++    pub fn stateBytesPerSlot(c: *const Config) u64 {
++        const ssm: u64 = @as(u64, c.n_gdp) * c.gdp_n_heads * c.gdp_v_head_dim * c.gdp_qk_head_dim * 4;
++        const conv: u64 = @as(u64, c.n_gdp) * c.gdpQkvDim() * (c.gdp_conv_kernel - 1) * 2;
++        return ssm + conv;
++    }
++};
++
++fn reqU32(obj: std.json.ObjectMap, key: []const u8) !u32 {
++    const v = obj.get(key) orelse return error.BadMistral5Config;
++    if (v != .integer or v.integer < 0 or v.integer > std.math.maxInt(u32)) return error.BadMistral5Config;
++    return @intCast(v.integer);
++}
++
++fn reqF32(obj: std.json.ObjectMap, key: []const u8) !f32 {
++    const v = obj.get(key) orelse return error.BadMistral5Config;
++    return switch (v) {
++        .float => |f| @floatCast(f),
++        .integer => |i| @floatFromInt(i),
++        else => error.BadMistral5Config,
++    };
++}
++
++fn reqObj(obj: std.json.ObjectMap, key: []const u8) !std.json.ObjectMap {
++    const v = obj.get(key) orelse return error.BadMistral5Config;
++    return if (v == .object) v.object else error.BadMistral5Config;
++}
++
++fn reqStr(obj: std.json.ObjectMap, key: []const u8) ![]const u8 {
++    const v = obj.get(key) orelse return error.BadMistral5Config;
++    return if (v == .string) v.string else error.BadMistral5Config;
++}
++
++pub fn parse(a: Allocator, bytes: []const u8) !Config {
++    var arena = std.heap.ArenaAllocator.init(a);
++    defer arena.deinit();
++    const doc = try std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), bytes, .{});
++    if (doc != .object) return error.BadMistral5Config;
++    const o = doc.object;
++
++    var c = Config{};
++    c.dim = try reqU32(o, "dim");
++    c.n_sublayers = try reqU32(o, "n_layers");
++    c.head_dim = try reqU32(o, "head_dim");
++    c.hidden_dim = try reqU32(o, "hidden_dim");
++    c.n_heads = try reqU32(o, "n_heads");
++    c.n_kv_heads = try reqU32(o, "n_kv_heads");
++    c.norm_eps = try reqF32(o, "norm_eps");
++    c.vocab_size = try reqU32(o, "vocab_size");
++    c.max_position_embeddings = if (o.get("max_position_embeddings")) |v| (if (v == .integer and v.integer > 0) @intCast(v.integer) else 1048576) else 1048576;
++    c.clamp_scale = try reqF32(o, "squared_relu_tanh_clamp_scale");
++
++    if (!std.mem.eql(u8, try reqStr(o, "ffn_type"), "squared_relu")) return error.UnsupportedMistral5Config;
++    if (!std.mem.eql(u8, try reqStr(o, "nope"), "nope")) return error.UnsupportedMistral5Config;
++    if (o.get("tied_embeddings")) |v| if (v == .bool and v.bool) return error.UnsupportedMistral5Config;
++
++    const dsa = try reqObj(o, "dsa");
++    c.dsa_topk = try reqU32(dsa, "topk");
++    c.dsa_n_heads = try reqU32(dsa, "n_heads");
++    c.dsa_head_dim = try reqU32(dsa, "head_dim");
++    c.dsa_norm_eps = try reqF32(dsa, "norm_eps");
++
++    const moe = try reqObj(o, "moe");
++    c.num_experts = try reqU32(moe, "num_experts");
++    c.num_experts_per_tok = try reqU32(moe, "num_experts_per_tok");
++    c.routed_scale = try reqF32(moe, "routed_scale");
++    c.expert_hidden_dim = try reqU32(moe, "expert_hidden_dim");
++    c.expert_latent_dim = try reqU32(moe, "expert_latent_dim");
++    c.num_shared_experts = try reqU32(moe, "num_shared_experts");
++    if (!std.mem.eql(u8, try reqStr(moe, "renorm_strategy"), "NORMALIZED_SIGMOID")) return error.UnsupportedMistral5Config;
++    if (!std.mem.eql(u8, try reqStr(moe, "router_bias_space"), "score")) return error.UnsupportedMistral5Config;
++    if (moe.get("shortcut_moe_pos1")) |v| if (v != .bool or !v.bool) return error.UnsupportedMistral5Config;
++    if (moe.get("expert_latent_rms_norm")) |v| if (v != .bool or !v.bool) return error.UnsupportedMistral5Config;
++
++    const gdp = try reqObj(o, "gdp");
++    c.gdp_n_heads = try reqU32(gdp, "n_qk_heads");
++    if (try reqU32(gdp, "n_v_heads") != c.gdp_n_heads) return error.UnsupportedMistral5Config;
++    c.gdp_qk_head_dim = try reqU32(gdp, "qk_head_dim");
++    c.gdp_v_head_dim = try reqU32(gdp, "v_head_dim");
++    c.gdp_conv_kernel = try reqU32(gdp, "conv_kernel_size");
++    c.gdp_num_householder = try reqU32(gdp, "num_householder");
++    if (c.gdp_conv_kernel != 4 or c.gdp_qk_head_dim != 128 or c.gdp_v_head_dim != 64) return error.UnsupportedMistral5Config;
++
++    const res = try reqObj(o, "residual");
++    const wr = try reqObj(res, "wide_residual");
++    c.num_residuals = try reqU32(wr, "num_residuals");
++    const ret = try reqObj(wr, "retention");
++    c.max_forget = try reqF32(ret, "max_forget");
++    if (c.num_residuals != 3) return error.UnsupportedMistral5Config;
++
++    if (c.head_dim != 256 or c.n_kv_heads != 1 or c.dsa_n_heads != 4 or c.dsa_head_dim != 128) return error.UnsupportedMistral5Config;
++    if (c.num_shared_experts != 1 or c.dim % 256 != 0 or c.expert_latent_dim != 768 or c.expert_hidden_dim != 4096) return error.UnsupportedMistral5Config;
++    if (c.num_experts > 1024 or c.num_experts_per_tok == 0 or c.num_experts_per_tok > 32) return error.UnsupportedMistral5Config;
++    if (c.dsa_topk == 0 or c.dsa_topk > 8192) return error.UnsupportedMistral5Config;
++
++    const pat = try reqStr(o, "hybrid_layer_pattern");
++    if (pat.len != c.n_sublayers) return error.BadMistral5Config;
++    var i: usize = 0;
++    while (i < pat.len) : (i += 1) {
++        const ch = pat[i];
++        if (ch == 'M' or ch == '*') {
++            if (c.n_blocks >= c.blocks.len) return error.UnsupportedMistral5Config;
++            const is_full = (ch == '*');
++            const idx = if (is_full) c.n_full_attn else c.n_gdp;
++            if (is_full) c.n_full_attn += 1 else c.n_gdp += 1;
++            c.blocks[c.n_blocks] = .{
++                .mixer_sublayer = @intCast(i),
++                .ffn_sublayer = @intCast(i),
++                .is_full_attn = is_full,
++                .attn_idx = idx,
++                .ffn_kind = .none,
++                .moe_idx = 0,
++                .has_indexer = is_full,
++            };
++            c.n_blocks += 1;
++        } else if (ch == '-' or ch == 'E') {
++            if (c.n_blocks == 0 or c.blocks[c.n_blocks - 1].ffn_kind != .none) return error.BadMistral5Config;
++            const b = &c.blocks[c.n_blocks - 1];
++            if (ch == '-') {
++                b.ffn_kind = .dense;
++                b.ffn_sublayer = @intCast(i);
++                c.n_dense += 1;
++            } else {
++                b.ffn_kind = .moe;
++                // Megatron/Mistral consolidated checkpoints place MoE weights under the paired mixer sublayer index.
++                b.ffn_sublayer = b.mixer_sublayer;
++                b.moe_idx = c.n_moe;
++                c.n_moe += 1;
++            }
++        } else return error.BadMistral5Config;
++    }
++    return c;
++}
++
++/// Fast check for a consolidated Mistral 5 (NemoChonk) folder without config.json.
++pub fn present(io: std.Io, dir: []const u8) bool {
++    var buf: [std.fs.max_path_bytes]u8 = undefined;
++    const p_path = std.fmt.bufPrint(&buf, "{s}/params.json", .{dir}) catch return false;
++    var tbuf: [std.fs.max_path_bytes]u8 = undefined;
++    const t_path = std.fmt.bufPrint(&tbuf, "{s}/tekken.json", .{dir}) catch return false;
++    std.Io.Dir.cwd().access(io, t_path, .{}) catch return false;
++    var file = std.Io.Dir.cwd().openFile(io, p_path, .{}) catch return false;
++    defer file.close(io);
++    var head: [8192]u8 = undefined;
++    const n = file.readPositionalAll(io, &head, 0) catch return false;
++    const slice = head[0..n];
++    return std.mem.indexOf(u8, slice, "\"hybrid_layer_pattern\"") != null and
++        std.mem.indexOf(u8, slice, "\"wide_residual\"") != null and
++        std.mem.indexOf(u8, slice, "\"gdp\"") != null;
++}
+diff --git a/zig/src/families/mistral5/kernels.zig b/zig/src/families/mistral5/kernels.zig
+new file mode 100644
+index 0000000000..bffffa6cc8
+--- /dev/null
++++ b/zig/src/families/mistral5/kernels.zig
+@@ -0,0 +1,128 @@
++//! Metal pipeline handles and dispatch helpers for Mistral 5 (NemoChonk).
++const std = @import("std");
++const mtl = @import("metal");
++
++pub const metal_source: []const u8 = @embedFile("mistral5.metal");
++
++pub const Ref = struct {
++    buf: mtl.Buffer,
++    off: usize = 0,
++
++    pub fn at(r: Ref, bytes: usize) Ref {
++        return .{ .buf = r.buf, .off = r.off + bytes };
++    }
++};
++
++pub const EmbedArgs = extern struct { rows: u32, D: u32 };
++pub const WideReadArgs = extern struct { rows: u32, D: u32, r0: f32, r1: f32, r2: f32, eps: f32 };
++pub const WideWriteArgs = extern struct { rows: u32, D: u32, has_extra: u32, w0: f32, w1: f32, w2: f32, t0: f32, t1: f32, t2: f32 };
++pub const LnArgs = extern struct { rows: u32, D: u32, x_stride: u32, y_stride: u32, eps: f32 };
++pub const LinearArgs = extern struct { M: u32, N: u32, K: u32, x_stride: u32, y_stride: u32, flags: u32, clamp_scale: f32 };
++pub const ConvArgs = extern struct { rows: u32, C: u32, qkv_stride: u32 };
++pub const GdpArgs = extern struct { rows: u32, n_heads: u32, num_hh: u32, q_dim: u32, k_dim: u32, qkv_c: u32, db_stride: u32 };
++pub const GatedNormArgs = extern struct { rows: u32, n_heads: u32, qkv_stride: u32, gate_off: u32, eps: f32 };
++pub const KvStoreArgs = extern struct { rows: u32, pos: u32, qkv_stride: u32, q_dim: u32 };
++pub const DsaScoreArgs = extern struct { rows: u32, pos: u32, row_off: u32, stride: u32 };
++pub const DsaTopkArgs = extern struct { rows: u32, pos: u32, row_off: u32, stride: u32, topk: u32 };
++pub const MqaArgs = extern struct { rows: u32, pos: u32, n_heads: u32, qkv_stride: u32, topk: u32, splits: u32, scale: f32 };
++pub const RouteArgs = extern struct { rows: u32, E: u32, topk: u32, routed_scale: f32 };
++pub const PlanArgs = extern struct { pairs: u32, E: u32 };
++pub const Mxfp4Args = extern struct { K: u32, N: u32, topk: u32, clamp_scale: f32 };
++pub const CombineArgs = extern struct { rows: u32, D: u32, topk: u32, use_where: u32, eps: f32 };
++
++pub const lin_act: u32 = 1;
++pub const lin_add: u32 = 2;
++
++pub const Kernels = struct {
++    embed_wide: mtl.Pipeline,
++    wide_read_norm: mtl.Pipeline,
++    wide_write: mtl.Pipeline,
++    layernorm: mtl.Pipeline,
++    bf16_mv_bf16_r1: mtl.Pipeline,
++    bf16_mv_bf16_r4: mtl.Pipeline,
++    bf16_mv_f32_r1: mtl.Pipeline,
++    bf16_mv_f32_r4: mtl.Pipeline,
++    bf16_mm_bf16: mtl.Pipeline,
++    bf16_mm_f32: mtl.Pipeline,
++    conv1d_silu: mtl.Pipeline,
++    gdp_recur: mtl.Pipeline,
++    rmsnorm_gated: mtl.Pipeline,
++    kv_store: mtl.Pipeline,
++    dsa_scores: mtl.Pipeline,
++    dsa_topk: mtl.Pipeline,
++    mqa_attn: mtl.Pipeline,
++    mqa_split: mtl.Pipeline,
++    mqa_merge: mtl.Pipeline,
++    route_topk: mtl.Pipeline,
++    route_plan: mtl.Pipeline,
++    mxfp4_mv1_w1: mtl.Pipeline,
++    mxfp4_mv1_w2: mtl.Pipeline,
++    mxfp4_grp_w1: mtl.Pipeline,
++    mxfp4_grp_w2: mtl.Pipeline,
++    moe_combine_norm: mtl.Pipeline,
++
++    pub fn init(device: mtl.Device, lib: mtl.Library) !Kernels {
++        var k: Kernels = undefined;
++        inline for (@typeInfo(Kernels).@"struct".field_names) |name| {
++            @field(k, name) = try mtl.Pipeline.init(device, lib, "m5_" ++ name, false);
++        }
++        return k;
++    }
++
++    pub fn deinit(k: *Kernels) void {
++        inline for (@typeInfo(Kernels).@"struct".field_names) |name| {
++            @field(k, name).deinit();
++        }
++    }
++
++    pub fn linear(
++        k: *const Kernels,
++        e: mtl.ComputeEncoder,
++        x: Ref,
++        w: Ref,
++        y: Ref,
++        f32_out: bool,
++        M: u32,
++        N: u32,
++        K: u32,
++        x_stride: u32,
++        y_stride: u32,
++        flags: u32,
++        clamp_scale: f32,
++    ) void {
++        const args: LinearArgs = .{
++            .M = M,
++            .N = N,
++            .K = K,
++            .x_stride = if (x_stride == 0) K else x_stride,
++            .y_stride = if (y_stride == 0) N else y_stride,
++            .flags = flags,
++            .clamp_scale = clamp_scale,
++        };
++        e.setBuffer(x.buf, x.off, 0);
++        e.setBuffer(w.buf, w.off, 1);
++        e.setBuffer(y.buf, y.off, 2);
++        e.setValue(args, 3);
++        if (M >= 16 and N >= 64 and N % 64 == 0 and K % 32 == 0) {
++            e.setPipeline(if (f32_out) k.bf16_mm_f32 else k.bf16_mm_bf16);
++            e.dispatchGroups(mtl.Size.of((N + 63) / 64, (M + 31) / 32, 1), mtl.Size.of(128, 1, 1));
++        } else if (M == 1) {
++            e.setPipeline(if (f32_out) k.bf16_mv_f32_r1 else k.bf16_mv_bf16_r1);
++            e.dispatchGroups(mtl.Size.of((N + 15) / 16, 1, 1), mtl.Size.of(128, 1, 1));
++        } else {
++            e.setPipeline(if (f32_out) k.bf16_mv_f32_r4 else k.bf16_mv_bf16_r4);
++            e.dispatchGroups(mtl.Size.of((N + 15) / 16, (M + 3) / 4, 1), mtl.Size.of(128, 1, 1));
++        }
++    }
++
++    pub fn layerNorm(k: *const Kernels, e: mtl.ComputeEncoder, x: Ref, w: Ref, b: Ref, y: Ref, rows: u32, D: u32, x_stride: u32, y_stride: u32, eps: f32) void {
++        e.setPipeline(k.layernorm);
++        e.setBuffer(x.buf, x.off, 0);
++        e.setBuffer(w.buf, w.off, 1);
++        e.setBuffer(b.buf, b.off, 2);
++        e.setBuffer(y.buf, y.off, 3);
++        e.setValue(LnArgs{ .rows = rows, .D = D, .x_stride = if (x_stride == 0) D else x_stride, .y_stride = if (y_stride == 0) D else y_stride, .eps = eps }, 4);
++        const nt: usize = if (D <= 128) 128 else 256;
++        e.dispatchGroups(mtl.Size.of(rows, 1, 1), mtl.Size.of(nt, 1, 1));
++    }
++};
+diff --git a/zig/src/families/mistral5/mistral5.metal b/zig/src/families/mistral5/mistral5.metal
+new file mode 100644
+index 0000000000..5059d6d93d
+--- /dev/null
++++ b/zig/src/families/mistral5/mistral5.metal
+@@ -0,0 +1,1058 @@
++// Mistral 5 (NemoChonk) Metal kernels: wide residual, BF16 MV/MMA, MXFP4 experts,
++// Gated DeltaProduct (GDP) linear attention, and DSA sparse MQA (NoPE).
++#include <metal_stdlib>
++using namespace metal;
++
++inline float m5_sigmoid(float x) {
++  return 1.0f / (1.0f + precise::exp(-x));
++}
++
++inline float m5_softplus(float x) {
++  return x > 20.0f ? x : (x < -20.0f ? precise::exp(x) : precise::log(1.0f + precise::exp(x)));
++}
++
++inline float m5_clamped_relu2(float x, float scale) {
++  if (x <= 0.0f) return 0.0f;
++  float c = float(bfloat(scale * precise::tanh(x / scale)));
++  return c * c;
++}
++
++inline float4 m5_bf16x4(uint2 w) {
++  return float4(float2(as_type<bfloat2>(w.x)), float2(as_type<bfloat2>(w.y)));
++}
++
++// Two E2M1 codes of a byte as half2 scaled by 2^-14, low nibble first.
++inline float2 m5_fp4_pair(uint b) {
++  const uint mags = ((b & 0x77u) * 0x00200200u) & 0x0E000E00u;
++  const uint signs = ((b & 0x88u) * 0x01001000u) & 0x80008000u;
++  return float2(as_type<half2>(mags | signs));
++}
++
++// E8M0 scale 2^(e-127) * 2^14 (undoing m5_fp4_pair's 2^-14 scale).
++inline float m5_e8m0(uchar e) {
++  return e == 255u ? NAN : as_type<float>((uint(e) + 14u) << 23);
++}
++
++// --- Embedding & 3-stream wide residual ---
++
++struct EmbedArgs {
++  uint rows, D;
++};
++
++kernel void m5_embed_wide(device const uint* ids [[buffer(0)]],
++                          device const uint4* emb [[buffer(1)]],
++                          device uint4* streams [[buffer(2)]],
++                          constant EmbedArgs& a [[buffer(3)]],
++                          uint2 gid [[thread_position_in_grid]]) {
++  const uint d8 = a.D / 8;
++  const uint c = gid.x, r = gid.y;
++  if (c >= d8 || r >= a.rows) return;
++  const uint4 v = emb[uint64_t(ids[r]) * d8 + c];
++  const uint64_t base = uint64_t(r) * 3 * d8;
++  streams[base + c] = v;
++  streams[base + d8 + c] = v;
++  streams[base + 2 * d8 + c] = v;
++}
++
++struct WideReadArgs {
++  uint rows, D;
++  float r0, r1, r2, eps;
++};
++
++// One threadgroup of 256 threads per row (D <= 8192, D % 8 == 0).
++kernel void m5_wide_read_norm(device const bfloat* streams [[buffer(0)]],
++                              device const bfloat* weight [[buffer(1)]],
++                              device bfloat* out [[buffer(2)]],
++                              constant WideReadArgs& a [[buffer(3)]],
++                              uint r [[threadgroup_position_in_grid]],
++                              uint tid [[thread_index_in_threadgroup]],
++                              uint sg [[simdgroup_index_in_threadgroup]],
++                              uint lane [[thread_index_in_simdgroup]]) {
++  if (r >= a.rows) return;
++  const float f0 = float(bfloat(a.r0));
++  const float f1 = float(bfloat(a.r1));
++  const float f2 = float(bfloat(a.r2));
++  const uint64_t sbase = uint64_t(r) * 3 * a.D;
++  device const bfloat* s0 = streams + sbase;
++  device const bfloat* s1 = streams + sbase + a.D;
++  device const bfloat* s2 = streams + sbase + 2 * a.D;
++  device bfloat* dst = out + uint64_t(r) * a.D;
++
++  float sum2 = 0.0f;
++  for (uint d = tid; d < a.D; d += 256) {
++    float mix = fma(f2, float(s2[d]), fma(f1, float(s1[d]), f0 * float(s0[d])));
++    float x = float(bfloat(mix));
++    dst[d] = bfloat(x);
++    sum2 = fma(x, x, sum2);
++  }
++  threadgroup float sg_sum[8];
++  float ss = simd_sum(sum2);
++  if (lane == 0) sg_sum[sg] = ss;
++  threadgroup_barrier(mem_flags::mem_threadgroup);
++  float total = 0.0f;
++  for (int i = 0; i < 8; ++i) total += sg_sum[i];
++  const float inv = precise::rsqrt(total / float(a.D) + a.eps);
++  for (uint d = tid; d < a.D; d += 256) {
++    dst[d] = bfloat(float(dst[d]) * inv * float(weight[d]));
++  }
++}
++
++struct WideWriteArgs {
++  uint rows, D, has_extra;
++  float w0, w1, w2;
++  float t0, t1, t2;
++};
++
++kernel void m5_wide_write(device bfloat* streams [[buffer(0)]],
++                          device const bfloat* upd [[buffer(1)]],
++                          device const bfloat* extra [[buffer(2)]],
++                          constant WideWriteArgs& a [[buffer(3)]],
++                          uint2 gid [[thread_position_in_grid]]) {
++  const uint d = gid.x, r = gid.y;
++  if (d >= a.D || r >= a.rows) return;
++  float u = float(upd[uint64_t(r) * a.D + d]);
++  if (a.has_extra) u += float(extra[uint64_t(r) * a.D + d]);
++  const uint64_t base = uint64_t(r) * 3 * a.D + d;
++  streams[base] = bfloat(fma(u, a.w0, float(streams[base]) * a.t0));
++  streams[base + a.D] = bfloat(fma(u, a.w1, float(streams[base + a.D]) * a.t1));
++  streams[base + 2 * a.D] = bfloat(fma(u, a.w2, float(streams[base + 2 * a.D]) * a.t2));
++}
++
++// --- LayerNorm (used by DSA indexer q_input_norm and k_norm) ---
++
++struct LnArgs {
++  uint rows, D, x_stride, y_stride;
++  float eps;
++};
++
++kernel void m5_layernorm(device const bfloat* X [[buffer(0)]],
++                         device const bfloat* W [[buffer(1)]],
++                         device const bfloat* B [[buffer(2)]],
++                         device bfloat* Y [[buffer(3)]],
++                         constant LnArgs& a [[buffer(4)]],
++                         uint r [[threadgroup_position_in_grid]],
++                         uint tid [[thread_index_in_threadgroup]],
++                         uint nt [[threads_per_threadgroup]],
++                         uint sg [[simdgroup_index_in_threadgroup]],
++                         uint lane [[thread_index_in_simdgroup]]) {
++  if (r >= a.rows) return;
++  device const bfloat* xr = X + uint64_t(r) * a.x_stride;
++  device bfloat* yr = Y + uint64_t(r) * a.y_stride;
++  float s = 0.0f;
++  for (uint d = tid; d < a.D; d += nt) s += float(xr[d]);
++  threadgroup float tgs[8];
++  const uint nsg = nt / 32;
++  float ss = simd_sum(s);
++  if (lane == 0) tgs[sg] = ss;
++  threadgroup_barrier(mem_flags::mem_threadgroup);
++  float mean = 0.0f;
++  for (uint i = 0; i < nsg; ++i) mean += tgs[i];
++  mean /= float(a.D);
++
++  float v = 0.0f;
++  for (uint d = tid; d < a.D; d += nt) {
++    float diff = float(xr[d]) - mean;
++    v = fma(diff, diff, v);
++  }
++  float sv = simd_sum(v);
++  if (lane == 0) tgs[sg] = sv;
++  threadgroup_barrier(mem_flags::mem_threadgroup);
++  float var = 0.0f;
++  for (uint i = 0; i < nsg; ++i) var += tgs[i];
++  const float inv = precise::rsqrt(var / float(a.D) + a.eps);
++  for (uint d = tid; d < a.D; d += nt) {
++    yr[d] = bfloat(fma((float(xr[d]) - mean) * inv, float(W[d]), float(B[d])));
++  }
++}
++
++// --- Dense BF16 linear (row-major 16-byte aligned W[N, K] and X[M, x_stride]) ---
++
++struct LinearArgs {
++  uint M, N, K, x_stride, y_stride, flags;
++  float clamp_scale;
++};
++
++// flags: bit 0 = relu2_clamp, bit 1 = add_to_y
++template <typename OutT, int RB>
++kernel void m5_bf16_mv_impl(device const uint4* X [[buffer(0)]],
++                            device const uint4* W [[buffer(1)]],
++                            device OutT* Y [[buffer(2)]],
++                            constant LinearArgs& a [[buffer(3)]],
++                            uint2 tg [[threadgroup_position_in_grid]],
++                            uint sg [[simdgroup_index_in_threadgroup]],
++                            uint lane [[thread_index_in_simdgroup]]) {
++  // 4 simdgroups = 128 threads, 4 outputs per simdgroup, 8 lanes per output -> 16 outputs per tg.
++  const uint c = lane & 7u;
++  const uint n = (tg.x * 4u + sg) * 4u + (lane >> 3u);
++  const uint r0 = tg.y * uint(RB);
++  if (n >= a.N || r0 >= a.M) return;
++  const uint k8 = a.K / 8u;
++  const uint xs8 = a.x_stride / 8u;
++  device const uint4* wr = W + uint64_t(n) * k8;
++
++  float acc[RB];
++  for (int r = 0; r < RB; ++r) acc[r] = 0.0f;
++
++  for (uint b = c; b < k8; b += 8u) {
++    const uint4 wq = wr[b];
++    const float4 w0 = m5_bf16x4(wq.xy);
++    const float4 w1 = m5_bf16x4(wq.zw);
++    for (int r = 0; r < RB; ++r) {
++      if (r0 + uint(r) >= a.M) break;
++      const uint4 xq = X[uint64_t(r0 + uint(r)) * xs8 + b];
++      const float4 x0 = m5_bf16x4(xq.xy);
++      const float4 x1 = m5_bf16x4(xq.zw);
++      acc[r] = fma(x0.x, w0.x, acc[r]);
++      acc[r] = fma(x0.y, w0.y, acc[r]);
++      acc[r] = fma(x0.z, w0.z, acc[r]);
++      acc[r] = fma(x0.w, w0.w, acc[r]);
++      acc[r] = fma(x1.x, w1.x, acc[r]);
++      acc[r] = fma(x1.y, w1.y, acc[r]);
++      acc[r] = fma(x1.z, w1.z, acc[r]);
++      acc[r] = fma(x1.w, w1.w, acc[r]);
++    }
++  }
++  const bool do_act = (a.flags & 1u) != 0u;
++  const bool do_add = (a.flags & 2u) != 0u;
++  for (int r = 0; r < RB; ++r) {
++    float v = acc[r];
++    v += simd_shuffle_xor(v, 1);
++    v += simd_shuffle_xor(v, 2);
++    v += simd_shuffle_xor(v, 4);
++    if (c == 0u && r0 + uint(r) < a.M) {
++      if (do_act) v = m5_clamped_relu2(v, a.clamp_scale);
++      const uint64_t yi = uint64_t(r0 + uint(r)) * a.y_stride + n;
++      Y[yi] = do_add ? OutT(float(Y[yi]) + v) : OutT(v);
++    }
++  }
++}
++
++template [[host_name("m5_bf16_mv_bf16_r1")]] kernel void m5_bf16_mv_impl<bfloat, 1>(
++    device const uint4*, device const uint4*, device bfloat*, constant LinearArgs&, uint2, uint, uint);
++template [[host_name("m5_bf16_mv_bf16_r4")]] kernel void m5_bf16_mv_impl<bfloat, 4>(
++    device const uint4*, device const uint4*, device bfloat*, constant LinearArgs&, uint2, uint, uint);
++template [[host_name("m5_bf16_mv_f32_r1")]] kernel void m5_bf16_mv_impl<float, 1>(
++    device const uint4*, device const uint4*, device float*, constant LinearArgs&, uint2, uint, uint);
++template [[host_name("m5_bf16_mv_f32_r4")]] kernel void m5_bf16_mv_impl<float, 4>(
++    device const uint4*, device const uint4*, device float*, constant LinearArgs&, uint2, uint, uint);
++
++// Tiled simdgroup MMA BF16 GEMM: BM=32, BN=64, BK=32, 128 threads (2x2 simdgroups).
++// Requires K % 32 == 0, N % 64 == 0, x_stride % 8 == 0.
++constant constexpr uint MM_LD = 40;
++
++template <typename OutT>
++kernel void m5_bf16_mm_impl(device const uint4* X [[buffer(0)]],
++                            device const uint4* W [[buffer(1)]],
++                            device OutT* Y [[buffer(2)]],
++                            constant LinearArgs& a [[buffer(3)]],
++                            uint2 tg [[threadgroup_position_in_grid]],
++                            uint tid [[thread_index_in_threadgroup]],
++                            uint sg [[simdgroup_index_in_threadgroup]]) {
++  threadgroup bfloat xs[2][32 * MM_LD];
++  threadgroup bfloat ws[2][64 * MM_LD];
++  threadgroup float cs[32 * 64];
++
++  const uint n0 = tg.x * 64u;
++  const uint r0 = tg.y * 32u;
++  const uint sr = sg >> 1u; // 0..1 -> 16 rows
++  const uint sn = sg & 1u;  // 0..1 -> 32 cols
++  const uint k8 = a.K / 8u;
++  const uint xs8 = a.x_stride / 8u;
++  const uint steps = a.K / 32u;
++
++  simdgroup_float8x8 acc[2][4];
++  for (int i = 0; i < 2; ++i)
++    for (int j = 0; j < 4; ++j) acc[i][j] = simdgroup_float8x8(0.0f);
++
++  auto stage = [&](uint buf, uint step) {
++    const uint kb = step * 4u;
++    const uint xr = tid >> 2u; // 0..31
++    const uint xc = tid & 3u;  // 0..3
++    uint4 xv = uint4(0);
++    if (r0 + xr < a.M) xv = X[uint64_t(r0 + xr) * xs8 + kb + xc];
++    *(threadgroup uint4*)(xs[buf] + xr * MM_LD + xc * 8u) = xv;
++    for (uint i = tid; i < 256u; i += 128u) {
++      const uint wr = i >> 2u; // 0..63
++      const uint wc = i & 3u;  // 0..3
++      uint4 wv = uint4(0);
++      if (n0 + wr < a.N) wv = W[uint64_t(n0 + wr) * k8 + kb + wc];
++      *(threadgroup uint4*)(ws[buf] + wr * MM_LD + wc * 8u) = wv;
++    }
++  };
++
++  stage(0u, 0u);
++  for (uint s = 0; s < steps; ++s) {
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++    if (s + 1u < steps) stage((s + 1u) & 1u, s + 1u);
++    const uint b = s & 1u;
++    for (uint kk = 0; kk < 4u; ++kk) {
++      simdgroup_bfloat8x8 xa[2], wb[4];
++      for (int i = 0; i < 2; ++i)
++        simdgroup_load(xa[i], xs[b] + (sr * 16u + uint(i) * 8u) * MM_LD + kk * 8u, MM_LD);
++      for (int j = 0; j < 4; ++j)
++        simdgroup_load(wb[j], ws[b] + (sn * 32u + uint(j) * 8u) * MM_LD + kk * 8u, MM_LD, ulong2(0, 0), true);
++      for (int i = 0; i < 2; ++i)
++        for (int j = 0; j < 4; ++j)
++          simdgroup_multiply_accumulate(acc[i][j], xa[i], wb[j], acc[i][j]);
++    }
++  }
++  threadgroup_barrier(mem_flags::mem_threadgroup);
++  for (int i = 0; i < 2; ++i)
++    for (int j = 0; j < 4; ++j)
++      simdgroup_store(acc[i][j], cs + (sr * 16u + uint(i) * 8u) * 64u + sn * 32u + uint(j) * 8u, 64u);
++  threadgroup_barrier(mem_flags::mem_threadgroup);
++
++  const bool do_act = (a.flags & 1u) != 0u;
++  const bool do_add = (a.flags & 2u) != 0u;
++  for (uint i = tid; i < 32u * 64u; i += 128u) {
++    const uint r = i >> 6u;
++    const uint n = i & 63u;
++    if (r0 + r < a.M && n0 + n < a.N) {
++      float v = cs[i];
++      if (do_act) v = m5_clamped_relu2(v, a.clamp_scale);
++      const uint64_t yi = uint64_t(r0 + r) * a.y_stride + (n0 + n);
++      Y[yi] = do_add ? OutT(float(Y[yi]) + v) : OutT(v);
++    }
++  }
++}
++
++template [[host_name("m5_bf16_mm_bf16")]] kernel void m5_bf16_mm_impl<bfloat>(
++    device const uint4*, device const uint4*, device bfloat*, constant LinearArgs&, uint2, uint, uint);
++template [[host_name("m5_bf16_mm_f32")]] kernel void m5_bf16_mm_impl<float>(
++    device const uint4*, device const uint4*, device float*, constant LinearArgs&, uint2, uint, uint);
++
++// --- Gated DeltaProduct (GDP) linear attention ---
++
++struct ConvArgs {
++  uint rows, C, qkv_stride;
++};
++
++kernel void m5_conv1d_silu(device const bfloat* qkv_in [[buffer(0)]],
++                           device const bfloat* conv_w [[buffer(1)]],
++                           device bfloat* conv_state [[buffer(2)]],
++                           device bfloat* qkv_out [[buffer(3)]],
++                           constant ConvArgs& a [[buffer(4)]],
++                           uint c [[thread_position_in_grid]]) {
++  if (c >= a.C) return;
++  const float w0 = float(conv_w[c * 4u + 0u]);
++  const float w1 = float(conv_w[c * 4u + 1u]);
++  const float w2 = float(conv_w[c * 4u + 2u]);
++  const float w3 = float(conv_w[c * 4u + 3u]);
++  bfloat h0 = conv_state[c * 3u + 0u];
++  bfloat h1 = conv_state[c * 3u + 1u];
++  bfloat h2 = conv_state[c * 3u + 2u];
++  for (uint t = 0; t < a.rows; ++t) {
++    const bfloat xb = qkv_in[uint64_t(t) * a.qkv_stride + c];
++    const float x = float(xb);
++    float y = fma(x, w3, fma(float(h2), w2, fma(float(h1), w1, float(h0) * w0)));
++    y = y * m5_sigmoid(y);
++    qkv_out[uint64_t(t) * a.C + c] = bfloat(y);
++    h0 = h1;
++    h1 = h2;
++    h2 = xb;
++  }
++  conv_state[c * 3u + 0u] = h0;
++  conv_state[c * 3u + 1u] = h1;
++  conv_state[c * 3u + 2u] = h2;
++}
++
++struct GdpArgs {
++  uint rows, n_heads, num_hh, q_dim, k_dim, qkv_c, db_stride;
++};
++
++// Fixed head_k_dim=128, head_v_dim=64.
++// Grid: (4, n_heads, 1), threads: (128, 1, 1) -> 4 simdgroups per tg, 4 vi rows per sg, 4 ki cols per lane.
++kernel void m5_gdp_recur(device const bfloat* qkv [[buffer(0)]],
++                         device const float* db [[buffer(1)]],
++                         device const float* a_log [[buffer(2)]],
++                         device const float* dt_bias [[buffer(3)]],
++                         device float* ssm [[buffer(4)]],
++                         device bfloat* out [[buffer(5)]],
++                         constant GdpArgs& a [[buffer(6)]],
++                         uint2 tg [[threadgroup_position_in_grid]],
++                         uint sg [[simdgroup_index_in_threadgroup]],
++                         uint lane [[thread_index_in_simdgroup]]) {
++  const uint vb = tg.x;
++  const uint h = tg.y;
++  if (h >= a.n_heads) return;
++  const uint v_base = vb * 16u + sg * 4u;
++  device float* sh = ssm + uint64_t(h) * 64u * 128u;
++
++  float S[4][4];
++  for (uint r = 0; r < 4u; ++r) {
++    device const float* sr = sh + (v_base + r) * 128u;
++    for (uint c = 0; c < 4u; ++c) S[r][c] = sr[lane + c * 32u];
++  }
++
++  const float neg_exp_a = -precise::exp(a_log[h]);
++  const float bias = dt_bias[h];
++  const float q_scale = 0.08838834764831845f; // 1 / sqrt(128)
++  const uint out_dim = a.n_heads * 64u;
++
++  for (uint t = 0; t < a.rows; ++t) {
++    device const float* dbt = db + uint64_t(t) * a.db_stride;
++    const float g = neg_exp_a * m5_softplus(dbt[h] + bias);
++    const float dec = precise::exp(g);
++    for (uint r = 0; r < 4u; ++r)
++      for (uint c = 0; c < 4u; ++c) S[r][c] *= dec;
++
++    device const bfloat* tok = qkv + uint64_t(t) * a.qkv_c;
++    device const bfloat* kh_base = tok + a.q_dim + h * a.num_hh * 128u;
++    device const bfloat* vh_base = tok + a.q_dim + a.k_dim + h * a.num_hh * 64u;
++    device const float* bh_base = dbt + a.n_heads + h * a.num_hh;
++
++    for (uint hh = 0; hh < a.num_hh; ++hh) {
++      device const bfloat* kp = kh_base + hh * 128u;
++      device const bfloat* vp = vh_base + hh * 64u;
++      float kv[4];
++      float k2 = 0.0f;
++      for (uint c = 0; c < 4u; ++c) {
++        kv[c] = float(kp[lane + c * 32u]);
++        k2 = fma(kv[c], kv[c], k2);
++      }
++      const float inv_kn = precise::rsqrt(simd_sum(k2) + 1e-6f);
++      for (uint c = 0; c < 4u; ++c) kv[c] *= inv_kn;
++
++      const float beta = m5_sigmoid(bh_base[hh]);
++      for (uint r = 0; r < 4u; ++r) {
++        float dot = 0.0f;
++        for (uint c = 0; c < 4u; ++c) dot = fma(S[r][c], kv[c], dot);
++        const float pred = simd_sum(dot);
++        const float delta = beta * (float(vp[v_base + r]) - pred);
++        for (uint c = 0; c < 4u; ++c) S[r][c] = fma(delta, kv[c], S[r][c]);
++      }
++    }
++
++    device const bfloat* qp = tok + h * 128u;
++    float qv[4];
++    float q2 = 0.0f;
++    for (uint c = 0; c < 4u; ++c) {
++      qv[c] = float(qp[lane + c * 32u]);
++      q2 = fma(qv[c], qv[c], q2);
++    }
++    const float inv_qn = precise::rsqrt(simd_sum(q2) + 1e-6f) * q_scale;
++    for (uint c = 0; c < 4u; ++c) qv[c] *= inv_qn;
++
++    for (uint r = 0; r < 4u; ++r) {
++      float dot = 0.0f;
++      for (uint c = 0; c < 4u; ++c) dot = fma(S[r][c], qv[c], dot);
++      const float o = simd_sum(dot);
++      if (lane == 0u) out[uint64_t(t) * out_dim + h * 64u + v_base + r] = bfloat(o);
++    }
++  }
++
++  for (uint r = 0; r < 4u; ++r) {
++    device float* sr = sh + (v_base + r) * 128u;
++    for (uint c = 0; c < 4u; ++c) sr[lane + c * 32u] = S[r][c];
++  }
++}
++
++struct GatedNormArgs {
++  uint rows, n_heads, qkv_stride, gate_off;
++  float eps;
++};
++
++// RMSNormGated(norm_before_gate=False, activation="silu", group_size=64).
++// Grid: (n_heads, rows, 1), threads: (64, 1, 1).
++kernel void m5_rmsnorm_gated(device bfloat* x [[buffer(0)]],
++                             device const bfloat* qkv_in [[buffer(1)]],
++                             device const bfloat* w [[buffer(2)]],
++                             constant GatedNormArgs& a [[buffer(3)]],
++                             uint2 tg [[threadgroup_position_in_grid]],
++                             uint tid [[thread_index_in_threadgroup]],
++                             uint sg [[simdgroup_index_in_threadgroup]],
++                             uint lane [[thread_index_in_simdgroup]]) {
++  const uint h = tg.x, r = tg.y;
++  if (h >= a.n_heads || r >= a.rows) return;
++  const uint out_dim = a.n_heads * 64u;
++  const uint idx = h * 64u + tid;
++  const float xv = float(x[uint64_t(r) * out_dim + idx]);
++  const float gv = float(qkv_in[uint64_t(r) * a.qkv_stride + a.gate_off + idx]);
++  const float u = xv * (gv * m5_sigmoid(gv));
++  threadgroup float tgs[2];
++  float ss = simd_sum(u * u);
++  if (lane == 0u) tgs[sg] = ss;
++  threadgroup_barrier(mem_flags::mem_threadgroup);
++  const float inv = precise::rsqrt((tgs[0] + tgs[1]) / 64.0f + a.eps);
++  x[uint64_t(r) * out_dim + idx] = bfloat(u * inv * float(w[idx]));
++}
++
++// --- DSA sparse MQA (NoPE, n_kv_heads=1, head_dim=256, index_n_heads=4, index_head_dim=128) ---
++
++struct KvStoreArgs {
++  uint rows, pos, qkv_stride, q_dim;
++};
++
++kernel void m5_kv_store(device const bfloat* qkv [[buffer(0)]],
++                        device const bfloat* ik [[buffer(1)]],
++                        device bfloat* k_cache [[buffer(2)]],
++                        device bfloat* v_cache [[buffer(3)]],
++                        device bfloat* ik_cache [[buffer(4)]],
++                        constant KvStoreArgs& a [[buffer(5)]],
++                        uint2 gid [[thread_position_in_grid]]) {
++  const uint d = gid.x, r = gid.y;
++  if (d >= 256u || r >= a.rows) return;
++  const uint64_t src = uint64_t(r) * a.qkv_stride + a.q_dim;
++  const uint64_t dst = uint64_t(a.pos + r) * 256u + d;
++  k_cache[dst] = qkv[src + d];
++  v_cache[dst] = qkv[src + 256u + d];
++  if (d < 128u) ik_cache[uint64_t(a.pos + r) * 128u + d] = ik[uint64_t(r) * 128u + d];
++}
++
++struct DsaScoreArgs {
++  uint rows, pos, row_off, stride;
++};
++
++// Grid: (ceil(max_kv / 4), batch_rows, 1), threads: (128, 1, 1) -> 1 simdgroup (32 lanes) per key j.
++kernel void m5_dsa_scores(device const bfloat* iq [[buffer(0)]],
++                          device const float* iw [[buffer(1)]],
++                          device const bfloat* ik_cache [[buffer(2)]],
++                          device uint* scores_u [[buffer(3)]],
++                          constant DsaScoreArgs& a [[buffer(4)]],
++                          uint2 tg [[threadgroup_position_in_grid]],
++                          uint sg [[simdgroup_index_in_threadgroup]],
++                          uint lane [[thread_index_in_simdgroup]]) {
++  const uint j = tg.x * 4u + sg;
++  const uint br = tg.y;
++  const uint r = a.row_off + br;
++  if (br >= a.rows) return;
++  const uint kv_len = a.pos + r + 1u;
++  if (j >= kv_len) return;
++
++  device const bfloat* kp = ik_cache + uint64_t(j) * 128u;
++  float kv[4];
++  for (uint c = 0; c < 4u; ++c) kv[c] = float(kp[lane + c * 32u]);
++
++  const float w_scale = 0.04419417382415922f; // 1 / sqrt(128 * 4)
++  float total = 0.0f;
++  for (uint h = 0; h < 4u; ++h) {
++    device const bfloat* qp = iq + (uint64_t(r) * 4u + h) * 128u;
++    float dot = 0.0f;
++    for (uint c = 0; c < 4u; ++c) dot = fma(float(qp[lane + c * 32u]), kv[c], dot);
++    const float ds = simd_sum(dot);
++    total = fma(iw[uint64_t(r) * 4u + h] * w_scale, max(0.0f, ds), total);
++  }
++  if (lane == 0u) {
++    uint u = as_type<uint>(isnan(total) ? -INFINITY : total);
++    u = (u & 0x80000000u) ? ~u : (u ^ 0x80000000u);
++    scores_u[uint64_t(br) * a.stride + j] = u;
++  }
++}
++
++struct DsaTopkArgs {
++  uint rows, pos, row_off, stride, topk;
++};
++
++// Exact 4-pass 256-bin radix select per row. Grid: (batch_rows, 1, 1), threads: (256, 1, 1).
++kernel void m5_dsa_topk(device const uint* scores_u [[buffer(0)]],
++                        device uint* out_idx [[buffer(1)]],
++                        constant DsaTopkArgs& a [[buffer(2)]],
++                        uint br [[threadgroup_position_in_grid]],
++                        uint tid [[thread_index_in_threadgroup]]) {
++  if (br >= a.rows) return;
++  const uint r = a.row_off + br;
++  const uint kv_len = a.pos + r + 1u;
++  if (kv_len <= a.topk) return;
++  device const uint* su = scores_u + uint64_t(br) * a.stride;
++  device uint* dst = out_idx + uint64_t(r) * a.topk;
++
++  threadgroup atomic_uint hist[256];
++  threadgroup uint prefix[256];
++  threadgroup uint chosen_prefix;
++  threadgroup uint chosen_rem;
++  threadgroup atomic_uint write_gt;
++  threadgroup atomic_uint write_eq;
++
++  if (tid == 0u) {
++    chosen_prefix = 0u;
++    chosen_rem = a.topk;
++  }
++  threadgroup_barrier(mem_flags::mem_threadgroup);
++
++  for (int pass = 0; pass < 4; ++pass) {
++    const uint shift = uint(24 - pass * 8);
++    const uint mask = pass == 0 ? 0u : (~0u << (shift + 8u));
++    const uint pref = chosen_prefix;
++    atomic_store_explicit(&hist[tid], 0u, memory_order_relaxed);
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++    for (uint j = tid; j < kv_len; j += 256u) {
++      const uint u = su[j];
++      if ((u & mask) == pref) {
++        atomic_fetch_add_explicit(&hist[(u >> shift) & 255u], 1u, memory_order_relaxed);
++      }
++    }
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++    if (tid == 0u) {
++      uint rem = chosen_rem;
++      for (int b = 255; b >= 0; --b) {
++        const uint cnt = atomic_load_explicit(&hist[b], memory_order_relaxed);
++        if (cnt >= rem) {
++          chosen_prefix = pref | (uint(b) << shift);
++          chosen_rem = rem;
++          break;
++        }
++        rem -= cnt;
++      }
++    }
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++  }
++
++  const uint thresh = chosen_prefix;
++  if (tid == 0u) {
++    atomic_store_explicit(&write_gt, 0u, memory_order_relaxed);
++    atomic_store_explicit(&write_eq, 0u, memory_order_relaxed);
++  }
++  threadgroup_barrier(mem_flags::mem_threadgroup);
++  for (uint j = tid; j < kv_len; j += 256u) {
++    if (su[j] > thresh) {
++      const uint p = atomic_fetch_add_explicit(&write_gt, 1u, memory_order_relaxed);
++      if (p < a.topk) dst[p] = j;
++    }
++  }
++  threadgroup_barrier(mem_flags::mem_threadgroup);
++  const uint n_gt = atomic_load_explicit(&write_gt, memory_order_relaxed);
++  for (uint j = tid; j < kv_len; j += 256u) {
++    if (su[j] == thresh) {
++      const uint p = n_gt + atomic_fetch_add_explicit(&write_eq, 1u, memory_order_relaxed);
++      if (p < a.topk) dst[p] = j;
++    }
++  }
++  (void)prefix;
++}
++
++struct MqaArgs {
++  uint rows, pos, n_heads, qkv_stride, topk, splits;
++  float scale;
++};
++
++// Prefill & general MQA: grid (n_heads, rows, 1), threads (256, 1, 1) -> 1 thread per head_dim=256.
++kernel void m5_mqa_attn(device const bfloat* qkv [[buffer(0)]],
++                        device const bfloat* k_cache [[buffer(1)]],
++                        device const bfloat* v_cache [[buffer(2)]],
++                        device const uint* topk_idx [[buffer(3)]],
++                        device bfloat* out [[buffer(4)]],
++                        constant MqaArgs& a [[buffer(5)]],
++                        uint2 tg [[threadgroup_position_in_grid]],
++                        uint tid [[thread_index_in_threadgroup]],
++                        uint sg [[simdgroup_index_in_threadgroup]],
++                        uint lane [[thread_index_in_simdgroup]]) {
++  const uint h = tg.x, r = tg.y;
++  if (h >= a.n_heads || r >= a.rows) return;
++  const uint kv_len = a.pos + r + 1u;
++  const bool sparse = kv_len > a.topk;
++  const uint n_keys = sparse ? a.topk : kv_len;
++  const float qv = float(qkv[uint64_t(r) * a.qkv_stride + h * 256u + tid]) * a.scale;
++  device const uint* idx = sparse ? (topk_idx + uint64_t(r) * a.topk) : nullptr;
++
++  float m = -INFINITY;
++  float l = 0.0f;
++  float acc = 0.0f;
++  threadgroup float tgs[8];
++
++  for (uint i = 0; i < n_keys; ++i) {
++    const uint j = sparse ? idx[i] : i;
++    const float kv = float(k_cache[uint64_t(j) * 256u + tid]);
++    float ds = simd_sum(qv * kv);
++    if (lane == 0u) tgs[sg] = ds;
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++    float score = 0.0f;
++    for (int s = 0; s < 8; ++s) score += tgs[s];
++    const float nm = max(m, score);
++    const float alpha = m == -INFINITY ? 0.0f : precise::exp(m - nm);
++    const float p = precise::exp(score - nm);
++    l = fma(l, alpha, p);
++    acc = fma(acc, alpha, p * float(v_cache[uint64_t(j) * 256u + tid]));
++    m = nm;
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++  }
++  out[uint64_t(r) * (a.n_heads * 256u) + h * 256u + tid] = bfloat(l > 0.0f ? acc / l : 0.0f);
++}
++
++// Split-K decode MQA for rows==1: grid (n_heads, splits, 1), threads (256, 1, 1).
++kernel void m5_mqa_split(device const bfloat* qkv [[buffer(0)]],
++                         device const bfloat* k_cache [[buffer(1)]],
++                         device const bfloat* v_cache [[buffer(2)]],
++                         device const uint* topk_idx [[buffer(3)]],
++                         device float* part_o [[buffer(4)]],
++                         device float* part_ml [[buffer(5)]],
++                         constant MqaArgs& a [[buffer(6)]],
++                         uint2 tg [[threadgroup_position_in_grid]],
++                         uint tid [[thread_index_in_threadgroup]],
++                         uint sg [[simdgroup_index_in_threadgroup]],
++                         uint lane [[thread_index_in_simdgroup]]) {
++  const uint h = tg.x, sp = tg.y;
++  if (h >= a.n_heads || sp >= a.splits) return;
++  const uint kv_len = a.pos + 1u;
++  const bool sparse = kv_len > a.topk;
++  const uint n_keys = sparse ? a.topk : kv_len;
++  const uint chunk = (n_keys + a.splits - 1u) / a.splits;
++  const uint start = sp * chunk;
++  const uint end = min(n_keys, start + chunk);
++
++  const float qv = float(qkv[h * 256u + tid]) * a.scale;
++  float m = -INFINITY;
++  float l = 0.0f;
++  float acc = 0.0f;
++  threadgroup float tgs[8];
++
++  for (uint i = start; i < end; ++i) {
++    const uint j = sparse ? topk_idx[i] : i;
++    const float kv = float(k_cache[uint64_t(j) * 256u + tid]);
++    float ds = simd_sum(qv * kv);
++    if (lane == 0u) tgs[sg] = ds;
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++    float score = 0.0f;
++    for (int s = 0; s < 8; ++s) score += tgs[s];
++    const float nm = max(m, score);
++    const float alpha = m == -INFINITY ? 0.0f : precise::exp(m - nm);
++    const float p = precise::exp(score - nm);
++    l = fma(l, alpha, p);
++    acc = fma(acc, alpha, p * float(v_cache[uint64_t(j) * 256u + tid]));
++    m = nm;
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++  }
++  const uint slot = h * a.splits + sp;
++  part_o[uint64_t(slot) * 256u + tid] = acc;
++  if (tid == 0u) {
++    part_ml[slot * 2u] = m;
++    part_ml[slot * 2u + 1u] = l;
++  }
++}
++
++kernel void m5_mqa_merge(device const float* part_o [[buffer(0)]],
++                         device const float* part_ml [[buffer(1)]],
++                         device bfloat* out [[buffer(2)]],
++                         constant MqaArgs& a [[buffer(3)]],
++                         uint h [[threadgroup_position_in_grid]],
++                         uint tid [[thread_index_in_threadgroup]]) {
++  if (h >= a.n_heads) return;
++  float gm = -INFINITY;
++  for (uint sp = 0; sp < a.splits; ++sp) {
++    gm = max(gm, part_ml[(h * a.splits + sp) * 2u]);
++  }
++  float gl = 0.0f;
++  float go = 0.0f;
++  if (gm > -INFINITY) {
++    for (uint sp = 0; sp < a.splits; ++sp) {
++      const uint slot = h * a.splits + sp;
++      const float m = part_ml[slot * 2u];
++      const float l = part_ml[slot * 2u + 1u];
++      if (l > 0.0f) {
++        const float s = precise::exp(m - gm);
++        gl = fma(l, s, gl);
++        go = fma(part_o[uint64_t(slot) * 256u + tid], s, go);
++      }
++    }
++  }
++  out[h * 256u + tid] = bfloat(gl > 0.0f ? go / gl : 0.0f);
++}
++
++// --- MoE routing, MXFP4 experts (w1 clamped_relu2, w2 linear), and combine+RMSNorm ---
++
++struct RouteArgs {
++  uint rows, E, topk;
++  float routed_scale;
++};
++
++// Score-space sigmoid + bias top-k routing (E <= 1024, lower index wins ties).
++// Grid: (rows, 1, 1), threads: (512, 1, 1).
++kernel void m5_route_topk(device const float* logits [[buffer(0)]],
++                          device const float* bias [[buffer(1)]],
++                          device uint* out_ids [[buffer(2)]],
++                          device float* out_w [[buffer(3)]],
++                          constant RouteArgs& a [[buffer(4)]],
++                          uint r [[threadgroup_position_in_grid]],
++                          uint tid [[thread_index_in_threadgroup]]) {
++  if (r >= a.rows) return;
++  threadgroup uint64_t keys[1024];
++  threadgroup float scores[1024];
++  device const float* lr = logits + uint64_t(r) * a.E;
++  for (uint e = tid; e < 1024u; e += 512u) {
++    if (e < a.E) {
++      const float sc = m5_sigmoid(lr[e]);
++      scores[e] = sc;
++      const float k = sc + bias[e];
++      uint u = as_type<uint>(isnan(k) ? INFINITY : k);
++      u = (u & 0x80000000u) ? ~u : (u ^ 0x80000000u);
++      keys[e] = (uint64_t(u) << 32) | uint64_t(1023u - e);
++    } else {
++      keys[e] = 0ull;
++    }
++  }
++  threadgroup_barrier(mem_flags::mem_threadgroup);
++  if (tid == 0u) {
++    float sum = 0.0f;
++    uint picked[32];
++    for (uint k = 0; k < a.topk; ++k) {
++      uint64_t best = 0ull;
++      uint best_e = 0u;
++      for (uint e = 0; e < a.E; ++e) {
++        if (keys[e] > best) {
++          best = keys[e];
++          best_e = e;
++        }
++      }
++      keys[best_e] = 0ull;
++      picked[k] = best_e;
++      sum += scores[best_e];
++    }
++    const float inv = sum > 0.0f ? (a.routed_scale / sum) : 0.0f;
++    for (uint k = 0; k < a.topk; ++k) {
++      out_ids[uint64_t(r) * a.topk + k] = picked[k];
++      out_w[uint64_t(r) * a.topk + k] = scores[picked[k]] * inv;
++    }
++  }
++}
++
++struct PlanArgs {
++  uint pairs, E;
++};
++
++// Group (row, k) pairs by expert id for batched MXFP4 reads. Grid: (1,1,1), threads: (512,1,1).
++kernel void m5_route_plan(device const uint* ids [[buffer(0)]],
++                          device uint* slots [[buffer(1)]],
++                          device uint* nslots [[buffer(2)]],
++                          device uint* pairs [[buffer(3)]],
++                          device uint* where [[buffer(4)]],
++                          constant PlanArgs& a [[buffer(5)]],
++                          uint tid [[thread_index_in_threadgroup]]) {
++  threadgroup atomic_uint count[1024];
++  threadgroup atomic_uint cursor[1024];
++  threadgroup uint start[1024];
++  for (uint e = tid; e < a.E; e += 512u) {
++    atomic_store_explicit(&count[e], 0u, memory_order_relaxed);
++    atomic_store_explicit(&cursor[e], 0u, memory_order_relaxed);
++  }
++  threadgroup_barrier(mem_flags::mem_threadgroup);
++  for (uint p = tid; p < a.pairs; p += 512u) {
++    atomic_fetch_add_explicit(&count[ids[p]], 1u, memory_order_relaxed);
++  }
++  threadgroup_barrier(mem_flags::mem_threadgroup);
++  if (tid == 0u) {
++    uint acc = 0u;
++    uint ns = 0u;
++    for (uint e = 0; e < a.E; ++e) {
++      const uint c = atomic_load_explicit(&count[e], memory_order_relaxed);
++      start[e] = acc;
++      if (c > 0u) {
++        slots[ns * 3u + 0u] = e;
++        slots[ns * 3u + 1u] = acc;
++        slots[ns * 3u + 2u] = c;
++        ns += 1u;
++      }
++      acc += c;
++    }
++    nslots[0] = ns;
++  }
++  threadgroup_barrier(mem_flags::mem_threadgroup);
++  for (uint p = tid; p < a.pairs; p += 512u) {
++    const uint e = ids[p];
++    const uint pos = start[e] + atomic_fetch_add_explicit(&cursor[e], 1u, memory_order_relaxed);
++    pairs[pos] = p;
++    where[p] = pos;
++  }
++}
++
++struct Mxfp4Args {
++  uint K, N, topk;
++  float clamp_scale;
++};
++
++// Decode M=1 MXFP4 matvec: grid (ceil(N/16), topk, 1), threads (128, 1, 1).
++// W_q is [E, N, K/2] (uint4 aligned), W_s is [E, N, K/32] (uchar).
++template <bool ACT, bool BY_PAIR_IN>
++kernel void m5_mxfp4_mv1_impl(device const uint4* X [[buffer(0)]],
++                              device const uint4* Wq [[buffer(1)]],
++                              device const uchar* Ws [[buffer(2)]],
++                              device const uint* topk_ids [[buffer(3)]],
++                              device bfloat* Y [[buffer(4)]],
++                              constant Mxfp4Args& a [[buffer(5)]],
++                              uint2 tg [[threadgroup_position_in_grid]],
++                              uint sg [[simdgroup_index_in_threadgroup]],
++                              uint lane [[thread_index_in_simdgroup]]) {
++  const uint c = lane & 7u;
++  const uint n = (tg.x * 4u + sg) * 4u + (lane >> 3u);
++  const uint k_idx = tg.y;
++  if (n >= a.N || k_idx >= a.topk) return;
++  const uint e = topk_ids[k_idx];
++  const uint ng = a.K / 32u; // 16 bytes (1 uint4) per group of 32 FP4
++  device const uint4* wqp = Wq + (uint64_t(e) * a.N + n) * ng;
++  device const uchar* wsp = Ws + (uint64_t(e) * a.N + n) * ng;
++  device const uint4* xp = BY_PAIR_IN ? (X + uint64_t(k_idx) * (a.K / 8u)) : X;
++
++  float acc = 0.0f;
++  for (uint g = c; g < ng; g += 8u) {
++    const uint4 q = wqp[g];
++    const float sc = m5_e8m0(wsp[g]);
++    float p = 0.0f;
++    for (int w = 0; w < 4; ++w) {
++      const uint word = q[w];
++      const uint4 xv = xp[g * 4u + uint(w)];
++      const float4 x0 = m5_bf16x4(xv.xy);
++      const float4 x1 = m5_bf16x4(xv.zw);
++      const float2 f0 = m5_fp4_pair(word & 0xFFu);
++      const float2 f1 = m5_fp4_pair((word >> 8) & 0xFFu);
++      const float2 f2 = m5_fp4_pair((word >> 16) & 0xFFu);
++      const float2 f3 = m5_fp4_pair((word >> 24) & 0xFFu);
++      p = fma(x0.x, f0.x, p);
++      p = fma(x0.y, f0.y, p);
++      p = fma(x0.z, f1.x, p);
++      p = fma(x0.w, f1.y, p);
++      p = fma(x1.x, f2.x, p);
++      p = fma(x1.y, f2.y, p);
++      p = fma(x1.z, f3.x, p);
++      p = fma(x1.w, f3.y, p);
++    }
++    acc = fma(p, sc, acc);
++  }
++  acc += simd_shuffle_xor(acc, 1);
++  acc += simd_shuffle_xor(acc, 2);
++  acc += simd_shuffle_xor(acc, 4);
++  if (c == 0u) {
++    if (ACT) acc = m5_clamped_relu2(acc, a.clamp_scale);
++    Y[uint64_t(k_idx) * a.N + n] = bfloat(acc);
++  }
++}
++
++template [[host_name("m5_mxfp4_mv1_w1")]] kernel void m5_mxfp4_mv1_impl<true, false>(
++    device const uint4*, device const uint4*, device const uchar*, device const uint*,
++    device bfloat*, constant Mxfp4Args&, uint2, uint, uint);
++template [[host_name("m5_mxfp4_mv1_w2")]] kernel void m5_mxfp4_mv1_impl<false, true>(
++    device const uint4*, device const uint4*, device const uchar*, device const uint*,
++    device bfloat*, constant Mxfp4Args&, uint2, uint, uint);
++
++// Grouped MXFP4 for prefill (M >= 2): grid (ceil(N/16), E, 1), threads (128, 1, 1).
++// RP=4 for w1 (K=768 -> 6 KB tg), RP=2 for w2 (K=4096 -> 16 KB tg).
++template <bool ACT, bool BY_PAIR_IN, int RP>
++kernel void m5_mxfp4_grp_impl(device const uint4* X [[buffer(0)]],
++                              device const uint4* Wq [[buffer(1)]],
++                              device const uchar* Ws [[buffer(2)]],
++                              device const uint* slots [[buffer(3)]],
++                              device const uint* nslots [[buffer(4)]],
++                              device const uint* pairs [[buffer(5)]],
++                              device bfloat* Y [[buffer(6)]],
++                              constant Mxfp4Args& a [[buffer(7)]],
++                              uint2 tg [[threadgroup_position_in_grid]],
++                              uint tid [[thread_index_in_threadgroup]],
++                              uint sg [[simdgroup_index_in_threadgroup]],
++                              uint lane [[thread_index_in_simdgroup]]) {
++  const uint s = tg.y;
++  if (s >= nslots[0]) return;
++  const uint c = lane & 7u;
++  const uint n = (tg.x * 4u + sg) * 4u + (lane >> 3u);
++  const uint e = slots[s * 3u + 0u];
++  const uint first = slots[s * 3u + 1u];
++  const uint count = slots[s * 3u + 2u];
++  const uint ng = a.K / 32u;
++  const uint k8 = a.K / 8u;
++  const bool live = n < a.N;
++  device const uint4* wqp = Wq + (uint64_t(e) * a.N + (live ? n : 0u)) * ng;
++  device const uchar* wsp = Ws + (uint64_t(e) * a.N + (live ? n : 0u)) * ng;
++
++  threadgroup uint4 xs[RP * (BY_PAIR_IN ? 512 : 96)]; // 4096/8=512, 768/8=96
++
++  for (uint r0 = 0; r0 < count; r0 += uint(RP)) {
++    const uint rn = min(uint(RP), count - r0);
++    for (uint r = 0; r < rn; ++r) {
++      const uint src_row = BY_PAIR_IN ? (first + r0 + r) : (pairs[first + r0 + r] / a.topk);
++      device const uint4* src = X + uint64_t(src_row) * k8;
++      for (uint i = tid; i < k8; i += 128u) xs[r * k8 + i] = src[i];
++    }
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++
++    float acc[RP];
++    for (int r = 0; r < RP; ++r) acc[r] = 0.0f;
++    if (live) {
++      for (uint g = c; g < ng; g += 8u) {
++        const uint4 q = wqp[g];
++        const float sc = m5_e8m0(wsp[g]);
++        float p[RP];
++        for (int r = 0; r < RP; ++r) p[r] = 0.0f;
++        for (int w = 0; w < 4; ++w) {
++          const uint word = q[w];
++          const float2 f0 = m5_fp4_pair(word & 0xFFu);
++          const float2 f1 = m5_fp4_pair((word >> 8) & 0xFFu);
++          const float2 f2 = m5_fp4_pair((word >> 16) & 0xFFu);
++          const float2 f3 = m5_fp4_pair((word >> 24) & 0xFFu);
++          for (int r = 0; r < RP; ++r) {
++            if (uint(r) >= rn) break;
++            const uint4 xv = xs[uint(r) * k8 + g * 4u + uint(w)];
++            const float4 x0 = m5_bf16x4(xv.xy);
++            const float4 x1 = m5_bf16x4(xv.zw);
++            p[r] = fma(x0.x, f0.x, p[r]);
++            p[r] = fma(x0.y, f0.y, p[r]);
++            p[r] = fma(x0.z, f1.x, p[r]);
++            p[r] = fma(x0.w, f1.y, p[r]);
++            p[r] = fma(x1.x, f2.x, p[r]);
++            p[r] = fma(x1.y, f2.y, p[r]);
++            p[r] = fma(x1.z, f3.x, p[r]);
++            p[r] = fma(x1.w, f3.y, p[r]);
++          }
++        }
++        for (int r = 0; r < RP; ++r) acc[r] = fma(p[r], sc, acc[r]);
++      }
++      for (int r = 0; r < RP; ++r) {
++        if (uint(r) >= rn) break;
++        float v = acc[r];
++        v += simd_shuffle_xor(v, 1);
++        v += simd_shuffle_xor(v, 2);
++        v += simd_shuffle_xor(v, 4);
++        if (c == 0u) {
++          if (ACT) v = m5_clamped_relu2(v, a.clamp_scale);
++          Y[uint64_t(first + r0 + uint(r)) * a.N + n] = bfloat(v);
++        }
++      }
++    }
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++  }
++}
++
++template [[host_name("m5_mxfp4_grp_w1")]] kernel void m5_mxfp4_grp_impl<true, false, 4>(
++    device const uint4*, device const uint4*, device const uchar*, device const uint*,
++    device const uint*, device const uint*, device bfloat*, constant Mxfp4Args&, uint2, uint, uint, uint);
++template [[host_name("m5_mxfp4_grp_w2")]] kernel void m5_mxfp4_grp_impl<false, true, 2>(
++    device const uint4*, device const uint4*, device const uchar*, device const uint*,
++    device const uint*, device const uint*, device bfloat*, constant Mxfp4Args&, uint2, uint, uint, uint);
++
++struct CombineArgs {
++  uint rows, D, topk, use_where;
++  float eps;
++};
++
++// Combine routed expert outputs in latent space, round to BF16, then RMSNorm with routed_expert_norm.
++// Grid: (rows, 1, 1), threads: (256, 1, 1).
++kernel void m5_moe_combine_norm(device const bfloat* z [[buffer(0)]],
++                                device const float* w [[buffer(1)]],
++                                device const uint* where [[buffer(2)]],
++                                device const bfloat* norm_w [[buffer(3)]],
++                                device bfloat* out [[buffer(4)]],
++                                constant CombineArgs& a [[buffer(5)]],
++                                uint r [[threadgroup_position_in_grid]],
++                                uint tid [[thread_index_in_threadgroup]],
++                                uint sg [[simdgroup_index_in_threadgroup]],
++                                uint lane [[thread_index_in_simdgroup]]) {
++  if (r >= a.rows) return;
++  device bfloat* dst = out + uint64_t(r) * a.D;
++  float sum2 = 0.0f;
++  for (uint d = tid; d < a.D; d += 256u) {
++    float s = 0.0f;
++    for (uint k = 0; k < a.topk; ++k) {
++      const uint p = r * a.topk + k;
++      const uint pos = a.use_where ? where[p] : p;
++      s = fma(w[p], float(z[uint64_t(pos) * a.D + d]), s);
++    }
++    const float sb = float(bfloat(s));
++    dst[d] = bfloat(sb);
++    sum2 = fma(sb, sb, sum2);
++  }
++  threadgroup float tgs[8];
++  float ss = simd_sum(sum2);
++  if (lane == 0u) tgs[sg] = ss;
++  threadgroup_barrier(mem_flags::mem_threadgroup);
++  float total = 0.0f;
++  for (int i = 0; i < 8; ++i) total += tgs[i];
++  const float inv = precise::rsqrt(total / float(a.D) + a.eps);
++  for (uint d = tid; d < a.D; d += 256u) {
++    dst[d] = bfloat(float(dst[d]) * inv * float(norm_w[d]));
++  }
++}
+diff --git a/zig/src/families/mistral5/mistral5.zig b/zig/src/families/mistral5/mistral5.zig
+new file mode 100644
+index 0000000000..42cb7da512
+--- /dev/null
++++ b/zig/src/families/mistral5/mistral5.zig
+@@ -0,0 +1,5 @@
++//! Mistral 5 (NemoChonk) Metal family root.
++pub const config = @import("config.zig");
++pub const kernels = @import("kernels.zig");
++pub const model = @import("model.zig");
++pub const backend = @import("backend.zig");
+diff --git a/zig/src/families/mistral5/model.zig b/zig/src/families/mistral5/model.zig
+new file mode 100644
+index 0000000000..fb6b17c67c
+--- /dev/null
++++ b/zig/src/families/mistral5/model.zig
+@@ -0,0 +1,439 @@
++//! Mistral 5 (NemoChonk) consolidated safetensors loader into 16-byte-aligned Metal buffers.
++const std = @import("std");
++const mtl = @import("metal");
++const st = @import("safetensors");
++const cfg = @import("config.zig");
++const Config = cfg.Config;
++const Allocator = std.mem.Allocator;
++
++const shared_opts = mtl.ResourceOptions.shared | mtl.ResourceOptions.untracked;
++
++pub const WideConn = struct {
++    read: [3]f32,
++    write: [3]f32,
++    ret: [3]f32,
++};
++
++pub const GdpWeights = struct {
++    wqkv_gate: mtl.Buffer, // [q+k+v+out, D] bf16
++    w_decay_beta: mtl.Buffer, // [H + H*nh, D] bf16
++    wo: mtl.Buffer, // [D, out] bf16
++    conv1d: mtl.Buffer, // [q+k+v, 4] bf16
++    a_log: mtl.Buffer, // [H] f32
++    dt_bias: mtl.Buffer, // [H] f32
++    o_norm: mtl.Buffer, // [out] bf16
++};
++
++pub const IndexerWeights = struct {
++    q_in_norm_w: mtl.Buffer, // [D] bf16
++    q_in_norm_b: mtl.Buffer, // [D] bf16
++    wq_b: mtl.Buffer, // [4*128, D] bf16
++    wk: mtl.Buffer, // [128, D] bf16
++    weights_proj: mtl.Buffer, // [4, D] bf16
++    k_norm_w: mtl.Buffer, // [128] bf16
++    k_norm_b: mtl.Buffer, // [128] bf16
++};
++
++pub const FullAttnWeights = struct {
++    wqkv: mtl.Buffer, // [n_heads*256 + 256 + 256, D] bf16
++    wo: mtl.Buffer, // [D, n_heads*256] bf16
++    indexer: IndexerWeights,
++};
++
++pub const MixerWeights = union(enum) {
++    gdp: GdpWeights,
++    full: FullAttnWeights,
++};
++
++pub const DenseFfnWeights = struct {
++    conn: WideConn,
++    norm: mtl.Buffer, // [D] bf16
++    w1: mtl.Buffer, // [hidden_dim, D] bf16
++    w2: mtl.Buffer, // [D, hidden_dim] bf16
++};
++
++pub const MoeWeights = struct {
++    conn: WideConn,
++    norm: mtl.Buffer, // [D] bf16
++    shortcut_read: [3]f32,
++    shortcut_norm: mtl.Buffer, // [D] bf16
++    gate: mtl.Buffer, // [E, D] bf16
++    router_biases: mtl.Buffer, // [E] f32
++    down_proj: mtl.Buffer, // [L, D] bf16
++    routed_norm: mtl.Buffer, // [L] bf16
++    up_proj: mtl.Buffer, // [D, L] bf16
++    sh_w1: mtl.Buffer, // [I, D] bf16
++    sh_w2: mtl.Buffer, // [D, I] bf16
++    // Stacked contiguous MXFP4 routed experts: [E, N, K/2] and [E, N, K/32] u8.
++    e_w1_q: mtl.Buffer,
++    e_w1_s: mtl.Buffer,
++    e_w2_q: mtl.Buffer,
++    e_w2_s: mtl.Buffer,
++};
++
++pub const FfnWeights = union(enum) {
++    none: void,
++    dense: DenseFfnWeights,
++    moe: MoeWeights,
++};
++
++pub const BlockWeights = struct {
++    attn_conn: WideConn,
++    attn_norm: mtl.Buffer,
++    mixer: MixerWeights,
++    ffn: FfnWeights,
++};
++
++pub const Model = struct {
++    gpa: Allocator,
++    c: Config,
++    owned: std.ArrayList(mtl.Buffer) = .empty,
++    total_bytes: u64 = 0,
++    embed: mtl.Buffer, // [vocab, D] bf16
++    readout: [3]f32,
++    norm: mtl.Buffer, // [D] bf16
++    lm_head: mtl.Buffer, // [vocab, D] bf16
++    blocks: []BlockWeights,
++
++    pub fn deinit(m: *Model) void {
++        for (m.owned.items) |b| b.deinit();
++        m.owned.deinit(m.gpa);
++        m.gpa.free(m.blocks);
++    }
++
++    pub fn buffers(m: *const Model, out: *std.ArrayList(mtl.Buffer), a: Allocator) !void {
++        try out.appendSlice(a, m.owned.items);
++    }
++
++    pub fn load(gpa: Allocator, io: std.Io, device: mtl.Device, dir: []const u8) !Model {
++        var tmp = std.heap.ArenaAllocator.init(gpa);
++        defer tmp.deinit();
++        const ta = tmp.allocator();
++
++        const p_path = try std.fs.path.join(ta, &.{ dir, "params.json" });
++        const p_bytes = try std.Io.Dir.cwd().readFileAlloc(io, p_path, ta, .limited(4 << 20));
++        const c = try cfg.parse(gpa, p_bytes);
++
++        const i_path = try std.fs.path.join(ta, &.{ dir, "consolidated.safetensors.index.json" });
++        const i_bytes = try std.Io.Dir.cwd().readFileAlloc(io, i_path, ta, .limited(64 << 20));
++        const idx_doc = try std.json.parseFromSliceLeaky(std.json.Value, ta, i_bytes, .{});
++        if (idx_doc != .object) return error.InvalidSafetensorsIndex;
++        const wm_val = idx_doc.object.get("weight_map") orelse return error.InvalidSafetensorsIndex;
++        if (wm_val != .object) return error.InvalidSafetensorsIndex;
++        const wm = wm_val.object;
++
++        var loader = Loader{ .ta = ta, .device = device };
++        defer loader.deinit();
++
++        var file_by_name: std.StringHashMapUnmanaged(u32) = .empty;
++        for (wm.keys(), wm.values()) |name, val| {
++            if (!wantTensor(name)) continue;
++            if (val != .string) return error.InvalidSafetensorsIndex;
++            const fname = val.string;
++            const gop = try file_by_name.getOrPut(ta, fname);
++            if (!gop.found_existing) {
++                gop.value_ptr.* = @intCast(loader.shards.items.len);
++                const full = try std.fs.path.joinZ(ta, &.{ dir, fname });
++                try loader.shards.append(ta, .{ .path = full });
++            }
++            try loader.where.put(ta, name, gop.value_ptr.*);
++        }
++
++        // Open and mmap all needed shards; parsed headers live in `tmp` arena and are freed after load.
++        for (loader.shards.items) |*sh| {
++            sh.map = try mtl.MappedFile.open(sh.path);
++            const raw = sh.map.?.bytes[0..sh.map.?.size];
++            if (raw.len < 8) return error.InvalidSafetensors;
++            const hlen_u64 = std.mem.readInt(u64, raw[0..8], .little);
++            if (hlen_u64 == 0 or hlen_u64 > (256 << 20) or hlen_u64 > raw.len - 8) return error.InvalidSafetensors;
++            const hlen: usize = @intCast(hlen_u64);
++            sh.data_off = 8 + hlen;
++            sh.header = try st.parseHeaderPrefixes(ta, raw[8..sh.data_off], raw.len - sh.data_off, &.{
++                "tok_embeddings.",
++                "norm.",
++                "output.",
++                "wide_residual_readout.",
++                "layers.",
++            });
++        }
++
++        var m = Model{
++            .gpa = gpa,
++            .c = c,
++            .embed = undefined,
++            .readout = .{ 0, 0, 0 },
++            .norm = undefined,
++            .lm_head = undefined,
++            .blocks = try gpa.alloc(BlockWeights, c.n_blocks),
++        };
++        errdefer m.deinit();
++
++        const t0 = std.Io.Clock.awake.now(io).toNanoseconds();
++        m.embed = try loader.copyOne(&m, "tok_embeddings.weight", .bf16, &.{ c.vocab_size, c.dim });
++        m.norm = try loader.copyOne(&m, "norm.weight", .bf16, &.{c.dim});
++        m.lm_head = try loader.copyOne(&m, "output.weight", .bf16, &.{ c.vocab_size, c.dim });
++        m.readout = try loader.readSigmoid3("wide_residual_readout.read_logit");
++
++        for (c.blockSlice(), 0..) |spec, bi| {
++            const ml = spec.mixer_sublayer;
++            const fl = spec.ffn_sublayer;
++            var bw: BlockWeights = undefined;
++            bw.attn_conn = try loader.readConn(ml, "attention_connection", c.max_forget);
++            bw.attn_norm = try loader.copyFmt(&m, "layers.{d}.attention_norm.weight", .{ml}, .bf16, &.{c.dim});
++
++            if (spec.is_full_attn) {
++                const qd = c.n_heads * c.head_dim;
++                const kd = c.n_kv_heads * c.head_dim;
++                const wqkv = try loader.allocBuf(&m, @as(usize, qd + kd + kd) * c.dim * 2);
++                const dst = wqkv.contents();
++                var off: usize = 0;
++                off += try loader.copyIntoFmt(dst[off..], "layers.{d}.attention.wq.weight", .{ml}, .bf16, &.{ qd, c.dim });
++                off += try loader.copyIntoFmt(dst[off..], "layers.{d}.attention.wk.weight", .{ml}, .bf16, &.{ kd, c.dim });
++                _ = try loader.copyIntoFmt(dst[off..], "layers.{d}.attention.wv.weight", .{ml}, .bf16, &.{ kd, c.dim });
++
++                bw.mixer = .{ .full = .{
++                    .wqkv = wqkv,
++                    .wo = try loader.copyFmt(&m, "layers.{d}.attention.wo.weight", .{ml}, .bf16, &.{ c.dim, qd }),
++                    .indexer = .{
++                        .q_in_norm_w = try loader.copyFmt(&m, "layers.{d}.attention.indexer.q_input_norm.weight", .{ml}, .bf16, &.{c.dim}),
++                        .q_in_norm_b = try loader.copyFmt(&m, "layers.{d}.attention.indexer.q_input_norm.bias", .{ml}, .bf16, &.{c.dim}),
++                        .wq_b = try loader.copyFmt(&m, "layers.{d}.attention.indexer.wq_b.weight", .{ml}, .bf16, &.{ c.dsa_n_heads * c.dsa_head_dim, c.dim }),
++                        .wk = try loader.copyFmt(&m, "layers.{d}.attention.indexer.wk.weight", .{ml}, .bf16, &.{ c.dsa_head_dim, c.dim }),
++                        .weights_proj = try loader.copyFmt(&m, "layers.{d}.attention.indexer.weights_proj.weight", .{ml}, .bf16, &.{ c.dsa_n_heads, c.dim }),
++                        .k_norm_w = try loader.copyFmt(&m, "layers.{d}.attention.indexer.k_norm.weight", .{ml}, .bf16, &.{c.dsa_head_dim}),
++                        .k_norm_b = try loader.copyFmt(&m, "layers.{d}.attention.indexer.k_norm.bias", .{ml}, .bf16, &.{c.dsa_head_dim}),
++                    },
++                } };
++            } else {
++                const qd = c.gdpQDim();
++                const kd = c.gdpKDim();
++                const vd = c.gdpVDim();
++                const od = c.gdpOutDim();
++                const wqkv_gate = try loader.allocBuf(&m, @as(usize, qd + kd + vd + od) * c.dim * 2);
++                const dst = wqkv_gate.contents();
++                var off: usize = 0;
++                off += try loader.copyIntoFmt(dst[off..], "layers.{d}.attention.wq.weight", .{ml}, .bf16, &.{ qd, c.dim });
++                off += try loader.copyIntoFmt(dst[off..], "layers.{d}.attention.wk.weight", .{ml}, .bf16, &.{ kd, c.dim });
++                off += try loader.copyIntoFmt(dst[off..], "layers.{d}.attention.wv.weight", .{ml}, .bf16, &.{ vd, c.dim });
++                _ = try loader.copyIntoFmt(dst[off..], "layers.{d}.attention.wo_gate.weight", .{ml}, .bf16, &.{ od, c.dim });
++
++                const wdb = try loader.allocBuf(&m, @as(usize, c.gdp_n_heads + c.gdp_n_heads * c.gdp_num_householder) * c.dim * 2);
++                const ddst = wdb.contents();
++                var doff: usize = 0;
++                doff += try loader.copyIntoFmt(ddst[doff..], "layers.{d}.attention.w_decay.weight", .{ml}, .bf16, &.{ c.gdp_n_heads, c.dim });
++                _ = try loader.copyIntoFmt(ddst[doff..], "layers.{d}.attention.w_beta.weight", .{ml}, .bf16, &.{ c.gdp_n_heads * c.gdp_num_householder, c.dim });
++
++                const conv = try loader.allocBuf(&m, @as(usize, qd + kd + vd) * 4 * 2);
++                const cdst = conv.contents();
++                var coff: usize = 0;
++                coff += try loader.copyIntoFmt(cdst[coff..], "layers.{d}.attention.q_conv1d.weight", .{ml}, .bf16, &.{ qd, 4 });
++                coff += try loader.copyIntoFmt(cdst[coff..], "layers.{d}.attention.k_conv1d.weight", .{ml}, .bf16, &.{ kd, 4 });
++                _ = try loader.copyIntoFmt(cdst[coff..], "layers.{d}.attention.v_conv1d.weight", .{ml}, .bf16, &.{ vd, 4 });
++
++                bw.mixer = .{ .gdp = .{
++                    .wqkv_gate = wqkv_gate,
++                    .w_decay_beta = wdb,
++                    .wo = try loader.copyFmt(&m, "layers.{d}.attention.wo.weight", .{ml}, .bf16, &.{ c.dim, od }),
++                    .conv1d = conv,
++                    .a_log = try loader.copyBf16AsF32Fmt(&m, "layers.{d}.attention.decay.A_log", .{ml}, c.gdp_n_heads),
++                    .dt_bias = try loader.copyBf16AsF32Fmt(&m, "layers.{d}.attention.decay.dt_bias", .{ml}, c.gdp_n_heads),
++                    .o_norm = try loader.copyFmt(&m, "layers.{d}.attention.o_norm.weight", .{ml}, .bf16, &.{od}),
++                } };
++            }
++
++            switch (spec.ffn_kind) {
++                .none => bw.ffn = .none,
++                .dense => {
++                    bw.ffn = .{ .dense = .{
++                        .conn = try loader.readConn(fl, "ffn_connection", c.max_forget),
++                        .norm = try loader.copyFmt(&m, "layers.{d}.ffn_norm.weight", .{fl}, .bf16, &.{c.dim}),
++                        .w1 = try loader.copyFmt(&m, "layers.{d}.ffn.ffn.w1.weight", .{fl}, .bf16, &.{ c.hidden_dim, c.dim }),
++                        .w2 = try loader.copyFmt(&m, "layers.{d}.ffn.ffn.w2.weight", .{fl}, .bf16, &.{ c.dim, c.hidden_dim }),
++                    } };
++                },
++                .moe => {
++                    const E = c.num_experts;
++                    const L = c.expert_latent_dim;
++                    const I = c.expert_hidden_dim;
++                    const w1q_one = @as(usize, I) * (L / 2);
++                    const w1s_one = @as(usize, I) * (L / 32);
++                    const w2q_one = @as(usize, L) * (I / 2);
++                    const w2s_one = @as(usize, L) * (I / 32);
++                    const e_w1_q = try loader.allocBuf(&m, @as(usize, E) * w1q_one);
++                    const e_w1_s = try loader.allocBuf(&m, @as(usize, E) * w1s_one);
++                    const e_w2_q = try loader.allocBuf(&m, @as(usize, E) * w2q_one);
++                    const e_w2_s = try loader.allocBuf(&m, @as(usize, E) * w2s_one);
++
++                    const p_w1q = e_w1_q.contents();
++                    const p_w1s = e_w1_s.contents();
++                    const p_w2q = e_w2_q.contents();
++                    const p_w2s = e_w2_s.contents();
++                    for (0..E) |e| {
++                        const eu: u32 = @intCast(e);
++                        _ = try loader.copyIntoFmt(p_w1q[e * w1q_one ..], "layers.{d}.experts.{d}.w1.weight", .{ fl, eu }, .u8, &.{ I, L / 2 });
++                        _ = try loader.copyIntoFmt(p_w1s[e * w1s_one ..], "layers.{d}.experts.{d}.w1.weight_scale", .{ fl, eu }, .u8, &.{ I, L / 32 });
++                        _ = try loader.copyIntoFmt(p_w2q[e * w2q_one ..], "layers.{d}.experts.{d}.w2.weight", .{ fl, eu }, .u8, &.{ L, I / 2 });
++                        _ = try loader.copyIntoFmt(p_w2s[e * w2s_one ..], "layers.{d}.experts.{d}.w2.weight_scale", .{ fl, eu }, .u8, &.{ L, I / 32 });
++                    }
++
++                    var name_buf: [128]u8 = undefined;
++                    const sc_name = try std.fmt.bufPrint(&name_buf, "layers.{d}.shortcut_moe_reader.read_logit", .{fl});
++                    bw.ffn = .{ .moe = .{
++                        .conn = try loader.readConn(fl, "ffn_connection", c.max_forget),
++                        .norm = try loader.copyFmt(&m, "layers.{d}.ffn_norm.weight", .{fl}, .bf16, &.{c.dim}),
++                        .shortcut_read = try loader.readSigmoid3(sc_name),
++                        .shortcut_norm = try loader.copyFmt(&m, "layers.{d}.shortcut_moe_pre_norm.weight", .{fl}, .bf16, &.{c.dim}),
++                        .gate = try loader.copyFmt(&m, "layers.{d}.gate.weight", .{fl}, .bf16, &.{ E, c.dim }),
++                        .router_biases = try loader.copyFmt(&m, "layers.{d}.router_biases", .{fl}, .f32, &.{E}),
++                        .down_proj = try loader.copyFmt(&m, "layers.{d}.routed_expert_down_proj.weight", .{fl}, .bf16, &.{ L, c.dim }),
++                        .routed_norm = try loader.copyFmt(&m, "layers.{d}.routed_expert_norm.weight", .{fl}, .bf16, &.{L}),
++                        .up_proj = try loader.copyFmt(&m, "layers.{d}.routed_expert_up_proj.weight", .{fl}, .bf16, &.{ c.dim, L }),
++                        .sh_w1 = try loader.copyFmt(&m, "layers.{d}.shared_experts.w1.weight", .{fl}, .bf16, &.{ I, c.dim }),
++                        .sh_w2 = try loader.copyFmt(&m, "layers.{d}.shared_experts.w2.weight", .{fl}, .bf16, &.{ c.dim, I }),
++                        .e_w1_q = e_w1_q,
++                        .e_w1_s = e_w1_s,
++                        .e_w2_q = e_w2_q,
++                        .e_w2_s = e_w2_s,
++                    } };
++                },
++            }
++            m.blocks[bi] = bw;
++        }
++        const elapsed_s = @as(f64, @floatFromInt(std.Io.Clock.awake.now(io).toNanoseconds() - t0)) / 1e9;
++        std.log.info("mistral5: loaded {d} blocks ({d:.2} GiB aligned Metal weights) in {d:.1}s", .{ c.n_blocks, @as(f64, @floatFromInt(m.total_bytes)) / (1 << 30), elapsed_s });
++        return m;
++    }
++};
++
++fn wantTensor(name: []const u8) bool {
++    if (std.mem.endsWith(u8, name, ".qscale_weight") or std.mem.endsWith(u8, name, ".qscale_act")) return false;
++    if (std.mem.startsWith(u8, name, "layers.")) return true;
++    return std.mem.eql(u8, name, "tok_embeddings.weight") or
++        std.mem.eql(u8, name, "norm.weight") or
++        std.mem.eql(u8, name, "output.weight") or
++        std.mem.eql(u8, name, "wide_residual_readout.read_logit");
++}
++
++fn bf16ToF32(lo: u8, hi: u8) f32 {
++    const bits: u16 = @as(u16, lo) | (@as(u16, hi) << 8);
++    return @bitCast(@as(u32, bits) << 16);
++}
++
++fn sigmoid(x: f32) f32 {
++    return 1.0 / (1.0 + @exp(-x));
++}
++
++const Shard = struct {
++    path: [:0]const u8,
++    map: ?mtl.MappedFile = null,
++    data_off: usize = 0,
++    header: st.Header = .empty,
++};
++
++const Loader = struct {
++    ta: Allocator,
++    device: mtl.Device,
++    shards: std.ArrayList(Shard) = .empty,
++    where: std.StringHashMapUnmanaged(u32) = .empty,
++
++    fn deinit(l: *Loader) void {
++        for (l.shards.items) |*sh| if (sh.map) |mp| mp.deinit();
++    }
++
++    fn allocBuf(l: *Loader, m: *Model, bytes: usize) !mtl.Buffer {
++        const aligned = (bytes + 63) & ~@as(usize, 63);
++        const buf = try l.device.buffer(@max(aligned, 64), shared_opts);
++        errdefer buf.deinit();
++        try m.owned.append(m.gpa, buf);
++        m.total_bytes += aligned;
++        return buf;
++    }
++
++    fn sliceOf(l: *Loader, name: []const u8, dtype: st.DType, shape: []const u32) ![]const u8 {
++        const si = l.where.get(name) orelse {
++            std.log.err("mistral5: missing tensor {s}", .{name});
++            return error.MissingTensor;
++        };
++        const sh = &l.shards.items[si];
++        const e = sh.header.get(name) orelse {
++            std.log.err("mistral5: tensor {s} missing from shard header", .{name});
++            return error.MissingTensor;
++        };
++        if (e.dtype != dtype or e.rank != shape.len) {
++            std.log.err("mistral5: tensor {s} dtype/rank mismatch", .{name});
++            return error.TensorShape;
++        }
++        var n: usize = 1;
++        for (shape, 0..) |d, i| {
++            if (e.shape[i] != d) {
++                std.log.err("mistral5: tensor {s} shape mismatch at dim {d}: got {d} want {d}", .{ name, i, e.shape[i], d });
++                return error.TensorShape;
++            }
++            n *= d;
++        }
++        const need = n * dtype.size();
++        if (e.end - e.begin != need) return error.TensorShape;
++        return sh.map.?.bytes[sh.data_off + e.begin .. sh.data_off + e.end];
++    }
++
++    fn copyOne(l: *Loader, m: *Model, name: []const u8, dtype: st.DType, shape: []const u32) !mtl.Buffer {
++        const src = try l.sliceOf(name, dtype, shape);
++        const buf = try l.allocBuf(m, src.len);
++        @memcpy(buf.contents()[0..src.len], src);
++        return buf;
++    }
++
++    fn copyFmt(l: *Loader, m: *Model, comptime fmt: []const u8, args: anytype, dtype: st.DType, shape: []const u32) !mtl.Buffer {
++        var buf: [160]u8 = undefined;
++        const name = try std.fmt.bufPrint(&buf, fmt, args);
++        return l.copyOne(m, name, dtype, shape);
++    }
++
++    fn copyIntoFmt(l: *Loader, dst: [*]u8, comptime fmt: []const u8, args: anytype, dtype: st.DType, shape: []const u32) !usize {
++        var buf: [160]u8 = undefined;
++        const name = try std.fmt.bufPrint(&buf, fmt, args);
++        const src = try l.sliceOf(name, dtype, shape);
++        @memcpy(dst[0..src.len], src);
++        return src.len;
++    }
++
++    fn copyBf16AsF32Fmt(l: *Loader, m: *Model, comptime fmt: []const u8, args: anytype, len: u32) !mtl.Buffer {
++        var nbuf: [160]u8 = undefined;
++        const name = try std.fmt.bufPrint(&nbuf, fmt, args);
++        const src = try l.sliceOf(name, .bf16, &.{len});
++        const buf = try l.allocBuf(m, @as(usize, len) * 4);
++        const out = buf.slice(f32, len);
++        for (0..len) |i| out[i] = bf16ToF32(src[i * 2], src[i * 2 + 1]);
++        return buf;
++    }
++
++    fn readSigmoid3(l: *Loader, name: []const u8) ![3]f32 {
++        const src = try l.sliceOf(name, .bf16, &.{3});
++        return .{
++            sigmoid(bf16ToF32(src[0], src[1])),
++            sigmoid(bf16ToF32(src[2], src[3])),
++            sigmoid(bf16ToF32(src[4], src[5])),
++        };
++    }
++
++    fn readConn(l: *Loader, sublayer: u32, prefix: []const u8, max_forget: f32) !WideConn {
++        var b0: [160]u8 = undefined;
++        var b1: [160]u8 = undefined;
++        var b2: [160]u8 = undefined;
++        const rn = try std.fmt.bufPrint(&b0, "layers.{d}.{s}.reader.read_logit", .{ sublayer, prefix });
++        const wn = try std.fmt.bufPrint(&b1, "layers.{d}.{s}.writer.write_logit", .{ sublayer, prefix });
++        const tn = try std.fmt.bufPrint(&b2, "layers.{d}.{s}.writer.discount.retention_logit", .{ sublayer, prefix });
++        const rs = try l.sliceOf(rn, .bf16, &.{3});
++        const ws = try l.sliceOf(wn, .bf16, &.{3});
++        const ts = try l.sliceOf(tn, .bf16, &.{3});
++        return .{
++            .read = .{ sigmoid(bf16ToF32(rs[0], rs[1])), sigmoid(bf16ToF32(rs[2], rs[3])), sigmoid(bf16ToF32(rs[4], rs[5])) },
++            .write = .{ 2.0 * sigmoid(bf16ToF32(ws[0], ws[1])), 2.0 * sigmoid(bf16ToF32(ws[2], ws[3])), 2.0 * sigmoid(bf16ToF32(ws[4], ws[5])) },
++            .ret = .{
++                1.0 - max_forget * sigmoid(-bf16ToF32(ts[0], ts[1])),
++                1.0 - max_forget * sigmoid(-bf16ToF32(ts[2], ts[3])),
++                1.0 - max_forget * sigmoid(-bf16ToF32(ts[4], ts[5])),
++            },
++        };
++    }
++};
+diff --git a/zig/src/native/metal.zig b/zig/src/native/metal.zig
+index 3f6d180f14..333c6354d2 100644
+--- a/zig/src/native/metal.zig
++++ b/zig/src/native/metal.zig
+@@ -139,6 +139,7 @@ pub fn open(a: Allocator, gpa: Allocator, io: std.Io, o: api.Open, problem: *[]c
+     if (std.mem.eql(u8, o.model_type, "qwen3")) return @import("qwen3_metal.zig").open(a, gpa, io, o, problem);
+     if (std.mem.eql(u8, o.model_type, "mistral_contrastive")) return @import("mistral_contrastive_metal.zig").open(a, gpa, io, o, problem);
+     if (std.mem.eql(u8, o.model_type, "hy_v4_flash")) return @import("hy4_metal.zig").open(a, gpa, io, o, problem);
++    if (std.mem.eql(u8, o.model_type, "mistral_large5")) return @import("mistral5_metal.zig").open(a, gpa, io, o, problem);
+     const dense = q27_eng.isSenseNova(o.model_type) or q27_eng.ownsQwen27(a, io, o.model_type, o.dir);
+     if (try refusal(a, o, dense)) |why| {
+         problem.* = why;
+diff --git a/zig/src/native/metal_families.zig b/zig/src/native/metal_families.zig
+index ac3b58cf56..48175bf4c2 100644
+--- a/zig/src/native/metal_families.zig
++++ b/zig/src/native/metal_families.zig
+@@ -108,6 +108,7 @@ pub const entries = [_]Entry{
+     .{ .model_type = "inkling2", .formats = &.{"exl3"}, .drafter = true },
+     .{ .model_type = "minimax_m3_vl", .formats = &.{ "mlx-q3g64", "mlx-q8g64" }, .name = "MiniMax-M3.1-Flash", .one_mac = true, .refuses_learn = true, .vision = true },
+     .{ .model_type = "hy_v4_flash", .formats = &.{ "mlx-q4g64", "mlx-q8g64" } },
++    .{ .model_type = "mistral_large5", .formats = &.{"mxfp4"} },
+     .{ .model_type = "qwen3", .formats = &.{"bf16"} },
+     .{ .model_type = "mistral_contrastive", .formats = &.{"bf16"} },
+     .{ .model_type = "llama", .formats = &.{ "bf16", "compressed-tensors-int4-g32", "tfq5", "mlx-q4g32", "mlx-q4g64", "mlx-q8g32", "mlx-q8g64" }, .name = "Llama", .one_mac = true, .refuses_learn = true, .drafter = true },
+diff --git a/zig/src/native/mistral5_metal.zig b/zig/src/native/mistral5_metal.zig
+new file mode 100644
+index 0000000000..310dbe3298
+--- /dev/null
++++ b/zig/src/native/mistral5_metal.zig
+@@ -0,0 +1,147 @@
++//! Mistral 5 (NemoChonk) on one Metal device through the shared lane host.
++const std = @import("std");
++const mtl = @import("metal");
++const api = @import("engine_api");
++const tf = @import("tensorfold");
++const lanes = tf.lanes;
++const family = tf.mistral5;
++const A = std.mem.Allocator;
++const GiB: u64 = 1 << 30;
++
++const Host = struct {
++    a: A,
++    metal: *family.backend.Metal,
++    warm: mtl.keepalive.Target = undefined,
++    config: lanes.Config,
++    clock: lanes.backend.WallClock,
++    core: lanes.Engine,
++    host: api.LaneHost,
++    startup: []const u8,
++    started: bool = false,
++
++    fn close(ptr: *anyopaque) void {
++        const h: *Host = @ptrCast(@alignCast(ptr));
++        if (h.started) h.host.stop();
++        h.core.deinit();
++        h.config.deinit(h.a);
++        h.metal.deinit();
++        h.a.free(h.startup);
++        h.a.destroy(h);
++    }
++
++    fn halt(ptr: *anyopaque, reason: []const u8) void {
++        const h: *Host = @ptrCast(@alignCast(ptr));
++        h.host.halt(reason);
++    }
++
++    fn healthy(ptr: *anyopaque) bool {
++        const h: *Host = @ptrCast(@alignCast(ptr));
++        return h.metal.healthy.load(.acquire);
++    }
++};
++
++fn requestedLanes(o: api.Open) u32 {
++    return @import("automatic_lanes").bounded(o.lanes, o.lanes_fixed, 8);
++}
++
++pub fn refusal(a: A, o: api.Open) !?[]const u8 {
++    if (try o.slideRefusal(a, "Macs")) |why| return why;
++    if (o.tp != 1 or o.rank != 0) return "Mistral 5: serves one Metal device (--tp 1 --rank 0)";
++    if (o.device) |id| if (id != 0) return "Mistral 5: serves the default Metal device only";
++    if (o.vision != null) return "Mistral 5: image input is not supported by this text adapter yet";
++    if (o.kv8 or o.prompt_int8) return "Mistral 5: retains BF16 caches and activations; serve without --kv-cache fp8";
++    if (o.drafter != null or o.mtp_drafts != null or o.mtp_confidence != null) return "Mistral 5: external drafters and MTP are not wired yet";
++    if (o.learn != null or o.learn_conversations or o.recall or o.record != null or o.spill != .off) return "Mistral 5: learned states and disk spill are not implemented";
++    if (o.loops != null) return "Mistral 5: --loops is not applicable";
++    if (o.speed_up != null or o.policy.len != 0) return "Mistral 5: --speed-up and --policy are unsupported";
++    const count = requestedLanes(o);
++    if (count == 0 or count > 8) return "Mistral 5: --parallel must be 1 through 8";
++    return null;
++}
++
++pub fn open(a: A, gpa: A, io: std.Io, o: api.Open, problem: *[]const u8) !?api.Opened {
++    if (try refusal(a, o)) |why| {
++        problem.* = why;
++        return null;
++    }
++    return inner(a, gpa, io, o, problem) catch |err| {
++        if (err == error.OutOfMemory) return err;
++        if (problem.*.len == 0) problem.* = try std.fmt.allocPrint(a, "Mistral 5: failed to open checkpoint ({s})", .{@errorName(err)});
++        return null;
++    };
++}
++
++fn inner(a: A, gpa: A, io: std.Io, o: api.Open, problem: *[]const u8) !api.Opened {
++    const p_path = try std.fs.path.join(a, &.{ o.dir, "params.json" });
++    defer a.free(p_path);
++    const p_bytes = try std.Io.Dir.cwd().readFileAlloc(io, p_path, a, .limited(4 << 20));
++    defer a.free(p_bytes);
++    const c = try family.config.parse(a, p_bytes);
++
++    const capacity_i: i64 = o.context orelse @min(@as(i64, c.max_position_embeddings), 131072);
++    if (capacity_i < 1 or capacity_i > c.max_position_embeddings) {
++        problem.* = try std.fmt.allocPrint(a, "Mistral 5: --context must be 1 through {d}", .{c.max_position_embeddings});
++        return error.Mistral5ContextLimit;
++    }
++    const capacity: u32 = @intCast(capacity_i);
++    const streams = requestedLanes(o);
++
++    const pool = mtl.objc.Pool.push();
++    defer pool.pop();
++    const m = try family.backend.Metal.init(gpa, io, o.dir, streams, capacity);
++    errdefer m.deinit();
++
++    const h = try gpa.create(Host);
++    errdefer gpa.destroy(h);
++    const startup = try std.fmt.allocPrint(
++        gpa,
++        "Metal: Mistral 5 (NemoChonk) MXFP4/BF16; {d} stream(s), context {d}, {d:.2} GiB weights, {d:.2} GiB state, {d:.2} GiB scratch",
++        .{
++            streams,
++            capacity,
++            @as(f64, @floatFromInt(m.model.total_bytes)) / GiB,
++            @as(f64, @floatFromInt(m.state_bytes)) / GiB,
++            @as(f64, @floatFromInt(m.scratch.total_bytes)) / GiB,
++        },
++    );
++    errdefer gpa.free(startup);
++
++    var config = try lanes.Config.init(gpa, m.facts(), 1, 0);
++    errdefer config.deinit(gpa);
++
++    h.* = .{
++        .a = gpa,
++        .metal = m,
++        .config = config,
++        .clock = .{ .io = io },
++        .core = undefined,
++        .host = undefined,
++        .startup = startup,
++    };
++    h.core = lanes.Engine.init(gpa, &h.config, m.backend(), h.clock.clock());
++    errdefer h.core.deinit();
++    h.host = api.LaneHost.init(gpa, io, &h.core, .{
++        .name = "mistral_large5",
++        .lanes = streams,
++        .context_window = capacity,
++        .prefill_step = family.backend.gpu_rows,
++        .structures = false,
++        .thinking_budget = false,
++        .reasoning = true,
++        .reasoning_optional = true,
++        .prompt_cache = false,
++        .plain_only = true,
++        .loop_guard = false,
++        .answer_limit = false,
++        .startup = h.startup,
++    });
++    h.host.info_.answer_limit = false;
++    h.host.info_.loop_guard = false;
++    h.host.health = .{ .ctx = h, .read = Host.healthy };
++    h.warm = .{ .queue = m.queue, .sets = &m.resident_arr, .scratch = m.keep_buf };
++    try h.warm.drain();
++    h.host.keepalive_target = .{ .ctx = &h.warm, .tick = mtl.keepalive.Target.tick };
++    try h.host.start();
++    h.started = true;
++    return .{ .engine = h.host.engine(), .close = Host.close, .halt = Host.halt, .ctx = h };
++}
+diff --git a/zig/src/server/chat_generation.zig b/zig/src/server/chat_generation.zig
+index 174ca13feb..c556746a7b 100644
+--- a/zig/src/server/chat_generation.zig
++++ b/zig/src/server/chat_generation.zig
+@@ -9,6 +9,7 @@ const tool_stream = @import("tool_stream.zig");
+ const tool_parse = @import("tool_parse.zig");
+ const tool_lfm2 = @import("tool_lfm2.zig");
+ const tool_ernie = @import("tool_ernie.zig");
++const tool_mistral = @import("tool_mistral.zig");
+ const log = @import("log.zig");
+ const cached_tokens = @import("cached_tokens.zig");
+ const clock = @import("clock.zig");
+@@ -89,7 +90,7 @@ pub const Generation = struct {
+     /// Whether the route's own tool parser would find a call, or a refused envelope, in `text` taken as the answer.
+     fn callIn(g: *const Generation, text: []const u8) Allocator.Error!bool {
+         if (g.tools.len == 0) return false;
+-        const parsed = try tool_parse.parse(g.a, try tool_lfm2.dsml(g.a, try tool_ernie.dsmlFor(g.srv, g.a, text, g.tools, true), g.tools, true), g.tools, null);
++        const parsed = try tool_parse.parse(g.a, try tool_mistral.rewriteFor(g.srv, g.a, try tool_lfm2.dsml(g.a, try tool_ernie.dsmlFor(g.srv, g.a, text, g.tools, true), g.tools, true), g.tools, true), g.tools, null);
+         return parsed.calls != null or parsed.rejected_envelopes > 0;
+     }
+ 
+@@ -190,7 +191,7 @@ pub const Generation = struct {
+             answer = split.answer;
+         }
+         // the answer only, so a call the reasoning mentions is not made
+-        answer = try tool_lfm2.dsml(g.a, try tool_ernie.dsmlFor(g.srv, g.a, answer, g.tools, false), g.tools, false);
++        answer = try tool_mistral.rewriteFor(g.srv, g.a, try tool_lfm2.dsml(g.a, try tool_ernie.dsmlFor(g.srv, g.a, answer, g.tools, false), g.tools, false), g.tools, false);
+         const shown = if (g.calls != null) try reply_text.hideInto(g.a, &g.hidden, answer, false, true, reply_text.openersOf(g.srv.markers)) else answer;
+         const vis = reply_text.heldBack(if (g.srv.info.capability(.reasoning)) reply_text.streamingVisible(shown) else shown, g.calls != null);
+         const copied = @intFromPtr(vis.ptr) >= @intFromPtr(g.hidden.items.ptr) and @intFromPtr(vis.ptr) <= @intFromPtr(g.hidden.items.ptr) + g.hidden.items.len;
+@@ -382,7 +383,7 @@ pub const Generation = struct {
+             content = h.content;
+             reasoning = h.reasoning;
+         }
+-        if (native == null) content = try tool_lfm2.dsml(a, try tool_ernie.dsmlFor(g.srv, a, content, g.tools, true), g.tools, true);
++        if (native == null) content = try tool_mistral.rewriteFor(g.srv, a, try tool_lfm2.dsml(a, try tool_ernie.dsmlFor(g.srv, a, content, g.tools, true), g.tools, true), g.tools, true);
+         // Recovery only when reasoning was asked: no tools, no grammar; the unclosed-think EOS text becomes content.
+         const recovered = g.recover and g.thinking and reasons and reasoning != null and
+             reply_text.pyStrip(content).len == 0 and
+diff --git a/zig/src/server/hf_text.zig b/zig/src/server/hf_text.zig
+index 5ee3e1cdff..83c1a5f924 100644
+--- a/zig/src/server/hf_text.zig
++++ b/zig/src/server/hf_text.zig
+@@ -5,6 +5,7 @@ const template = @import("template");
+ const json = @import("json");
+ const model_text = @import("model_text.zig");
+ const KimiText = @import("kimi_text.zig").KimiText;
++pub const Mistral5Text = @import("mistral5_text.zig").Mistral5Text;
+ const dsv41_chat = @import("dsv41_chat");
+ const dsv41 = if (@hasDecl(dsv41_chat, "template")) dsv41_chat.template else dsv41_chat;
+ const Value = json.Value;
+@@ -52,6 +53,7 @@ pub const HfText = struct {
+     arena: std.heap.ArenaAllocator,
+     tok: tokenizer.Tokenizer,
+     native_kimi: ?*KimiText = null,
++    native_mistral5: ?*Mistral5Text = null,
+     source: []const u8 = "",
+     release_tokenizer_json: ?[]const u8 = null,
+     native_deepseek: bool = false,
+@@ -92,6 +94,18 @@ pub const HfText = struct {
+             };
+             return t;
+         };
++        if (probe == .null and Mistral5Text.present(io, dir)) {
++            if (template_override != null) {
++                problem.* = "Mistral 5 uses the native Tekken v15 renderer; --chat-template is unsupported";
++                return error.Load;
++            }
++            t.native_mistral5 = Mistral5Text.load(gpa, io, dir) catch |err| {
++                if (err == error.OutOfMemory) return err;
++                problem.* = try std.fmt.allocPrint(pa, "cannot load Mistral 5 Tekken v15 assets ({s})", .{@errorName(err)});
++                return error.Load;
++            };
++            return t;
++        }
+         const opened = try files.openTextTokenizer(io, a, gpa, try @import("zonos_request").release.tokenizerAt(a, io, dir), dir, probe, pa, problem);
+         t.tok = opened.tok;
+         t.release_tokenizer_json = if (opened.release) |b| b.json else null;
+@@ -200,7 +214,7 @@ pub const HfText = struct {
+     pub fn deinit(t: *HfText) void {
+         if (t.compiled) |*c| c.deinit();
+         if (t.tool_compiled) |*c| c.deinit();
+-        if (t.native_kimi) |kimi| kimi.deinit() else t.tok.deinit();
++        if (t.native_kimi) |kimi| kimi.deinit() else if (t.native_mistral5) |m5| m5.deinit() else t.tok.deinit();
+         t.arena.deinit();
+         t.gpa.destroy(t);
+     }
+@@ -229,6 +243,7 @@ pub const HfText = struct {
+ 
+     pub fn text(t: *HfText) model_text.Text {
+         if (t.native_kimi) |kimi| return kimi.text();
++        if (t.native_mistral5) |m5| return m5.text();
+         return .{ .exact_token_bytes = if (t.tok.decoder) |*d| d.tokenLocal() else false, .native_deepseek = t.native_deepseek and t.compiled == null, .native_inkling2 = t.native_inkling2 and (t.compiled != null or t.tool_compiled != null), .positional_without_tools = t.positional_without_tools, .positional_with_tools = t.positional_with_tools, .native_ernie = @import("hf_marks.zig").ernieActive(&t.tok), .deferred_native = @import("deferred_tools.zig").native(if (t.tool_source.len > 0) t.tool_source else t.source), .ctx = t, .vtable = &.{
+             .encode = encodeFn,
+             .decode = decodeFn,
+@@ -251,7 +266,9 @@ pub const HfText = struct {
+     }
+ 
+     pub fn identity(t: *const HfText, a: Allocator) Allocator.Error![32]u8 {
+-        return if (t.native_kimi) |kimi| kimi.identity() else tokenizer.identity(&t.tok, a);
++        if (t.native_kimi) |kimi| return kimi.identity();
++        if (t.native_mistral5) |m5| return m5.identity();
++        return tokenizer.identity(&t.tok, a);
+     }
+ 
+     fn specialFn(ctx: *anyopaque, id: u32) bool {
+@@ -349,6 +366,7 @@ pub const HfText = struct {
+ 
+     /// What renders chat, for the start-up line: an operator sees when a checkpoint's own Jinja goes unused.
+     pub fn renderer(t: *const HfText) []const u8 {
++        if (t.native_mistral5 != null) return "the Mistral v15 Tekken renderer";
+         if (t.native_deepseek) return if (t.unread_template) "the DeepSeek-V4.x encoder (encoding.py); the checkpoint's own chat template is not used, --chat-template FILE uses it" else "the DeepSeek-V4.x encoder (encoding.py)";
+         if (t.overridden) return "the --chat-template file";
+         if (t.release_tokenizer_json != null) return "the Qwen4 Ultra release assets or checkpoint override";
+diff --git a/zig/src/server/main.zig b/zig/src/server/main.zig
+index 7c07b625c4..c4fa008c19 100644
+--- a/zig/src/server/main.zig
++++ b/zig/src/server/main.zig
+@@ -368,7 +368,7 @@ fn fail(message: []const u8) u8 {
+ 
+ fn modelType(a: std.mem.Allocator, io: std.Io, dir: []const u8, problem: *[]const u8) ![]const u8 {
+     const bytes = (try @import("checkpoint_config").read(a, io, dir, problem)) orelse
+-        return if (@import("zonos_request").release.present(io, dir)) "zonos3" else "unknown"; // a release without config.json
++        return if (@import("zonos_request").release.present(io, dir)) "zonos3" else if (hf_text.Mistral5Text.present(io, dir)) "mistral_large5" else "unknown"; // a release without config.json
+     const doc = std.json.parseFromSliceLeaky(std.json.Value, a, bytes, .{}) catch return "unknown";
+     if (doc != .object) return "unknown";
+     const t = doc.object.get("model_type") orelse return "unknown";
+diff --git a/zig/src/server/mistral5_text.zig b/zig/src/server/mistral5_text.zig
+new file mode 100644
+index 0000000000..b9e31fc956
+--- /dev/null
++++ b/zig/src/server/mistral5_text.zig
+@@ -0,0 +1,371 @@
++//! Mistral 5 (NemoChonk) Tekken v15 tokenizer and chat renderer behind model_text.Text.
++const std = @import("std");
++const tokenizer = @import("tokenizer");
++const json = @import("json");
++const mt = @import("model_text.zig");
++const Tekken = tokenizer.tekken.Tekken;
++const unicode = tokenizer.unicode;
++const V = json.Value;
++const A = std.mem.Allocator;
++
++pub const Mistral5Text = struct {
++    gpa: A,
++    tok: Tekken,
++    eos: [1]u32 = .{2}, // </s>
++    think_open_id: ?u32 = null,
++    think_close_id: ?u32 = null,
++
++    /// Fast check for a consolidated Mistral 5 (NemoChonk) folder without config.json.
++    pub fn present(io: std.Io, dir: []const u8) bool {
++        var buf: [std.fs.max_path_bytes]u8 = undefined;
++        const p_path = std.fmt.bufPrint(&buf, "{s}/params.json", .{dir}) catch return false;
++        var tbuf: [std.fs.max_path_bytes]u8 = undefined;
++        const t_path = std.fmt.bufPrint(&tbuf, "{s}/tekken.json", .{dir}) catch return false;
++        std.Io.Dir.cwd().access(io, t_path, .{}) catch return false;
++        var file = std.Io.Dir.cwd().openFile(io, p_path, .{}) catch return false;
++        defer file.close(io);
++        var head: [8192]u8 = undefined;
++        const n = file.readPositionalAll(io, &head, 0) catch return false;
++        const slice = head[0..n];
++        return std.mem.indexOf(u8, slice, "\"hybrid_layer_pattern\"") != null and
++            std.mem.indexOf(u8, slice, "\"wide_residual\"") != null and
++            std.mem.indexOf(u8, slice, "\"gdp\"") != null;
++    }
++
++    pub fn load(gpa: A, io: std.Io, dir: []const u8) !*Mistral5Text {
++        const t = try gpa.create(Mistral5Text);
++        errdefer gpa.destroy(t);
++        var tok = try Tekken.load(io, gpa, dir);
++        errdefer tok.deinit();
++        const eos_id = tok.special_by_name.get("</s>") orelse 2;
++        t.* = .{
++            .gpa = gpa,
++            .tok = tok,
++            .eos = .{eos_id},
++            .think_open_id = tok.special_by_name.get("[THINK]"),
++            .think_close_id = tok.special_by_name.get("[/THINK]"),
++        };
++        return t;
++    }
++
++    pub fn deinit(t: *Mistral5Text) void {
++        t.tok.deinit();
++        t.gpa.destroy(t);
++    }
++
++    pub fn identity(t: *const Mistral5Text) [32]u8 {
++        var h = std.crypto.hash.sha2.Sha256.init(.{});
++        h.update("mistral5-tekken-v15-v1");
++        var buf: [4]u8 = undefined;
++        std.mem.writeInt(u32, &buf, t.tok.vocab_size, .little);
++        h.update(&buf);
++        for (t.tok.specials) |s| {
++            std.mem.writeInt(u32, &buf, @intCast(s.len), .little);
++            h.update(&buf);
++            h.update(s);
++        }
++        return h.finalResult();
++    }
++
++    pub fn text(t: *Mistral5Text) mt.Text {
++        return .{ .native_mistral = true, .positional_without_tools = true, .positional_with_tools = true, .ctx = t, .vtable = &.{
++            .format = .template,
++            .encode = encode,
++            .encode_plain = plain,
++            .encode_masked = masked,
++            .decode = decode,
++            .token_id = tokenId,
++            .token_string = tokenString,
++            .token_bytes = tokenBytes,
++            .vocab_size = vocab,
++            .eos_ids = eosIds,
++            .render = render,
++            .template_source = source,
++            .special = special,
++            .added = added,
++        } };
++    }
++
++    fn self(ctx: *anyopaque) *Mistral5Text {
++        return @ptrCast(@alignCast(ctx));
++    }
++
++    fn encoded(ctx: *anyopaque, a: A, s: []const u8, allow: bool) mt.Error![]u32 {
++        if (!std.unicode.utf8ValidateSlice(s)) return error.Template;
++        return self(ctx).tok.encodeAlloc(a, s, allow) catch |err|
++            if (err == error.OutOfMemory) error.OutOfMemory else error.Template;
++    }
++
++    fn encode(ctx: *anyopaque, a: A, s: []const u8, add_special: bool) mt.Error![]u32 {
++        const ids = try encoded(ctx, a, s, true);
++        if (!add_special) return ids;
++        const bos = self(ctx).tok.special_by_name.get("<s>") orelse 1;
++        if (ids.len > 0 and ids[0] == bos) return ids;
++        const out = try a.alloc(u32, ids.len + 1);
++        out[0] = bos;
++        @memcpy(out[1..], ids);
++        a.free(ids);
++        return out;
++    }
++
++    fn plain(ctx: *anyopaque, a: A, s: []const u8) mt.Error![]u32 {
++        return encoded(ctx, a, s, false);
++    }
++
++    fn masked(ctx: *anyopaque, a: A, s: []const u8, spans: []const mt.Span, problem: *[]const u8) mt.Error![]u32 {
++        var out: std.ArrayList(u32) = .empty;
++        errdefer out.deinit(a);
++        var pos: usize = 0;
++        for (spans) |span| {
++            if (span[0] < pos or span[1] < span[0] or span[1] > s.len) {
++                problem.* = "invalid Mistral 5 request byte provenance";
++                return error.Template;
++            }
++            if (span[0] > pos) {
++                const ctrl = try encoded(ctx, a, s[pos..span[0]], true);
++                defer a.free(ctrl);
++                try out.appendSlice(a, ctrl);
++            }
++            if (span[1] > span[0]) {
++                const data = try encoded(ctx, a, s[span[0]..span[1]], false);
++                defer a.free(data);
++                try out.appendSlice(a, data);
++            }
++            pos = span[1];
++        }
++        if (pos < s.len) {
++            const rest = try encoded(ctx, a, s[pos..], true);
++            defer a.free(rest);
++            try out.appendSlice(a, rest);
++        }
++        return out.toOwnedSlice(a);
++    }
++
++    fn mappedBytes(t: *const Mistral5Text, id: u32) ?[]const u8 {
++        if (t.think_open_id) |tid| if (id == tid) return "<think>";
++        if (t.think_close_id) |tid| if (id == tid) return "</think>";
++        return t.tok.tokenBytes(id);
++    }
++
++    fn decode(ctx: *anyopaque, a: A, ids: []const u32) A.Error![]u8 {
++        const t = self(ctx);
++        var raw: std.ArrayList(u8) = .empty;
++        defer raw.deinit(a);
++        for (ids) |id| {
++            if (t.mappedBytes(id)) |b| try raw.appendSlice(a, b);
++        }
++        var out: std.ArrayList(u8) = .empty;
++        errdefer out.deinit(a);
++        try unicode.appendLossy(&out, a, raw.items);
++        return out.toOwnedSlice(a);
++    }
++
++    fn tokenId(ctx: *anyopaque, piece: []const u8) ?u32 {
++        const t = self(ctx);
++        if (std.mem.eql(u8, piece, "<think>")) return t.think_open_id;
++        if (std.mem.eql(u8, piece, "</think>")) return t.think_close_id;
++        return t.tok.special_by_name.get(piece);
++    }
++
++    fn tokenString(ctx: *anyopaque, a: A, id: u32) A.Error![]u8 {
++        const t = self(ctx);
++        if (t.think_open_id) |tid| if (id == tid) return a.dupe(u8, "<think>");
++        if (t.think_close_id) |tid| if (id == tid) return a.dupe(u8, "</think>");
++        return t.tok.tokenString(a, id);
++    }
++
++    fn tokenBytes(ctx: *anyopaque, a: A, id: u32) A.Error!?[]u8 {
++        const b = self(ctx).mappedBytes(id) orelse return null;
++        return try a.dupe(u8, b);
++    }
++
++    fn vocab(ctx: *anyopaque) u32 {
++        return self(ctx).tok.vocab_size;
++    }
++
++    fn eosIds(ctx: *anyopaque) []const u32 {
++        return &self(ctx).eos;
++    }
++
++    fn added(ctx: *anyopaque, id: u32) bool {
++        return id < self(ctx).tok.num_special;
++    }
++
++    fn special(ctx: *anyopaque, id: u32) bool {
++        const t = self(ctx);
++        return id < t.tok.num_special and t.tok.special_is_control[id];
++    }
++
++    fn source(_: *anyopaque) []const u8 {
++        return "enable_thinking reasoning_effort [\"none\", \"low\", \"high\", \"max\"] <think> </think> native Mistral v15";
++    }
++
++    fn normalizeEffort(enable: bool, raw: ?[]const u8) []const u8 {
++        if (!enable) return "none";
++        const e = raw orelse return "high";
++        if (std.mem.eql(u8, e, "none")) return "none";
++        if (std.mem.eql(u8, e, "minimal") or std.mem.eql(u8, e, "low")) return "low";
++        if (std.mem.eql(u8, e, "xhigh") or std.mem.eql(u8, e, "max")) return "max";
++        return "high";
++    }
++
++    fn render(_: *anyopaque, a: A, messages: V, options: mt.RenderOptions, problem: *[]const u8) mt.Error!mt.Rendered {
++        if (messages != .array or messages.array.len == 0) {
++            problem.* = "conversation must have at least one message";
++            return error.Template;
++        }
++        var out: std.ArrayList(u8) = .empty;
++        errdefer out.deinit(a);
++        var spans: std.ArrayList(mt.Span) = .empty;
++        errdefer spans.deinit(a);
++
++        const pushCtrl = struct {
++            fn f(alloc: A, buf: *std.ArrayList(u8), s: []const u8) !void {
++                try buf.appendSlice(alloc, s);
++            }
++        }.f;
++        const pushData = struct {
++            fn f(alloc: A, buf: *std.ArrayList(u8), sp: *std.ArrayList(mt.Span), s: []const u8) !void {
++                if (s.len == 0) return;
++                const start = buf.items.len;
++                try buf.appendSlice(alloc, s);
++                try sp.append(alloc, .{ start, buf.items.len });
++            }
++        }.f;
++
++        try pushCtrl(a, &out, "<s>");
++
++        var settings_emitted = false;
++        for (messages.array) |msg| {
++            if (msg != .object) {
++                problem.* = "message must be an object";
++                return error.Template;
++            }
++            const role = msg.strField("role") orelse {
++                problem.* = "message missing role";
++                return error.Template;
++            };
++            const is_sys = std.mem.eql(u8, role, "system") or std.mem.eql(u8, role, "developer");
++            const is_user = std.mem.eql(u8, role, "user");
++            const is_asst = std.mem.eql(u8, role, "assistant");
++            const is_tool = std.mem.eql(u8, role, "tool");
++
++            if (is_sys) {
++                try pushCtrl(a, &out, "[SYSTEM_PROMPT]");
++                try appendContent(a, &out, &spans, msg.get("content") orelse .null, false, problem);
++                try pushCtrl(a, &out, "[/SYSTEM_PROMPT]");
++            } else if (is_user) {
++                if (!settings_emitted) {
++                    if (options.tools) |tv| {
++                        if (tv == .array and tv.array.len > 0) {
++                            try pushCtrl(a, &out, "[AVAILABLE_TOOLS]");
++                            const tj = try json.stringify(a, tv, .{ .ascii = false });
++                            try pushData(a, &out, &spans, tj);
++                            try pushCtrl(a, &out, "[/AVAILABLE_TOOLS]");
++                        }
++                    }
++                    try pushCtrl(a, &out, "[MODEL_SETTINGS]{");
++                    var wrote_field = false;
++                    if (options.response_format) |rf| {
++                        if (rf == .object) {
++                            const rft = rf.strField("type") orelse "text";
++                            if (std.mem.eql(u8, rft, "json_schema")) {
++                                if (rf.get("json_schema")) |js| if (js == .object) if (js.get("schema")) |sc| {
++                                    try pushCtrl(a, &out, "\"json_schema\": ");
++                                    const sj = try json.stringify(a, sc, .{ .ascii = false });
++                                    try pushData(a, &out, &spans, sj);
++                                    wrote_field = true;
++                                };
++                            } else if (std.mem.eql(u8, rft, "json_object")) {
++                                try pushCtrl(a, &out, "\"json_schema\": {\"anyOf\": [{\"type\": \"object\"}, {\"type\": \"array\"}]}");
++                                wrote_field = true;
++                            }
++                        }
++                    }
++                    if (wrote_field) try pushCtrl(a, &out, ", ");
++                    const eff = normalizeEffort(options.enable_thinking, options.reasoning_effort);
++                    try pushCtrl(a, &out, "\"reasoning_effort\": \"");
++                    try pushCtrl(a, &out, eff);
++                    try pushCtrl(a, &out, "\"}[/MODEL_SETTINGS]");
++                    settings_emitted = true;
++                }
++                try pushCtrl(a, &out, "[INST]");
++                try appendContent(a, &out, &spans, msg.get("content") orelse .null, false, problem);
++                try pushCtrl(a, &out, "[/INST]");
++            } else if (is_asst) {
++                const reason = msg.get("reasoning_content") orelse msg.get("reasoning");
++                if (reason) |rv| if (rv == .string and rv.string.len > 0) {
++                    try pushCtrl(a, &out, "[THINK]");
++                    try pushData(a, &out, &spans, rv.string);
++                    try pushCtrl(a, &out, "[/THINK]");
++                };
++                try appendContent(a, &out, &spans, msg.get("content") orelse .null, true, problem);
++                if (msg.get("tool_calls")) |tc| if (tc == .array) {
++                    for (tc.array) |call| {
++                        const func = call.get("function") orelse call;
++                        const name = func.strField("name") orelse "";
++                        try pushCtrl(a, &out, "[TOOL_CALLS]");
++                        try pushData(a, &out, &spans, name);
++                        try pushCtrl(a, &out, "[ARGS]");
++                        if (func.get("arguments")) |av| {
++                            const as = if (av == .string) (if (av.string.len > 0) av.string else "{}") else try json.stringify(a, av, .{ .ascii = false });
++                            try pushData(a, &out, &spans, as);
++                        } else {
++                            try pushData(a, &out, &spans, "{}");
++                        }
++                    }
++                };
++                try pushCtrl(a, &out, "</s>");
++            } else if (is_tool) {
++                try pushCtrl(a, &out, "[TOOL_RESULTS]");
++                try appendContent(a, &out, &spans, msg.get("content") orelse .null, false, problem);
++                try pushCtrl(a, &out, "[/TOOL_RESULTS]");
++            } else {
++                problem.* = "unsupported message role for Mistral v15";
++                return error.Template;
++            }
++        }
++        return .{ .text = out.items, .spans = spans.items };
++    }
++
++    fn appendContent(a: A, out: *std.ArrayList(u8), spans: *std.ArrayList(mt.Span), v: V, allow_think: bool, problem: *[]const u8) mt.Error!void {
++        if (v == .null) return;
++        if (v == .string) {
++            if (v.string.len > 0) {
++                const start = out.items.len;
++                try out.appendSlice(a, v.string);
++                try spans.append(a, .{ start, out.items.len });
++            }
++            return;
++        }
++        if (v != .array) {
++            problem.* = "message content must be a string, list, or null";
++            return error.Template;
++        }
++        for (v.array) |part| {
++            const ptype = part.strField("type") orelse "";
++            if (std.mem.eql(u8, ptype, "image") or std.mem.eql(u8, ptype, "image_url")) {
++                problem.* = "Mistral 5 text adapter does not support image input yet";
++                return error.Template;
++            }
++            if (allow_think and std.mem.eql(u8, ptype, "thinking")) {
++                const th = part.strField("thinking") orelse part.strField("text") orelse "";
++                try out.appendSlice(a, "[THINK]");
++                if (th.len > 0) {
++                    const start = out.items.len;
++                    try out.appendSlice(a, th);
++                    try spans.append(a, .{ start, out.items.len });
++                }
++                try out.appendSlice(a, "[/THINK]");
++                continue;
++            }
++            if (part.strField("text")) |tx| {
++                if (tx.len > 0) {
++                    const start = out.items.len;
++                    try out.appendSlice(a, tx);
++                    try spans.append(a, .{ start, out.items.len });
++                }
++            }
++        }
++    }
++};
+diff --git a/zig/src/server/model_text.zig b/zig/src/server/model_text.zig
+index e3a982261a..cd449a713a 100644
+--- a/zig/src/server/model_text.zig
++++ b/zig/src/server/model_text.zig
+@@ -163,6 +163,8 @@ pub const Text = struct {
+     native_deepseek: bool = false,
+     /// ERNIE 5.5's tool-call markup is read as calls; set only from a tokenizer that holds its marker tokens.
+     native_ernie: bool = false,
++    /// Mistral v15's [TOOL_CALLS]name[ARGS]{...} markup is rewritten as <tool_call> JSON envelopes.
++    native_mistral: bool = false,
+     /// The chat template renders ``defer_loading`` and ``tool_reference`` itself (deferred_tools.zig).
+     deferred_native: bool = false,
+     /// A request without tools renders results without their call ids (Flash Next): the server sorts them by call.
+diff --git a/zig/src/server/stream_tool_bridge.zig b/zig/src/server/stream_tool_bridge.zig
+index c896ee5916..afa1741e61 100644
+--- a/zig/src/server/stream_tool_bridge.zig
++++ b/zig/src/server/stream_tool_bridge.zig
+@@ -8,7 +8,7 @@ pub fn eligible(g: anytype) bool {
+     if (sink.stream_event == null or g.tools.len == 0 or g.single or g.lp != null or g.recipient != null) return false;
+     const t = g.srv.text;
+     if (!t.exact_token_bytes or t.vtable.token_bytes == null) return false;
+-    if (t.vtable.format != .template or t.native_inkling2 or t.native_ernie or t.native_deepseek) return false;
++    if (t.vtable.format != .template or t.native_inkling2 or t.native_ernie or t.native_mistral or t.native_deepseek) return false;
+     if (!std.mem.eql(u8, g.srv.markers.close, "</think>")) return false;
+     if (g.stops.strings.len > 8) return false;
+     for (g.stops.strings) |s| if (s.len == 0 or s.len > 64 or !std.unicode.utf8ValidateSlice(s)) return false;
+diff --git a/zig/src/server/tool_mistral.zig b/zig/src/server/tool_mistral.zig
+new file mode 100644
+index 0000000000..6e94f600ad
+--- /dev/null
++++ b/zig/src/server/tool_mistral.zig
+@@ -0,0 +1,136 @@
++//! Mistral v15 tool calls (`[TOOL_CALLS]name[ARGS]{...}`) rewritten as `<tool_call>` JSON envelopes.
++const std = @import("std");
++const json = @import("json");
++const reply_text = @import("reply_text.zig");
++const Value = json.Value;
++const Allocator = std.mem.Allocator;
++
++const open = "[TOOL_CALLS]";
++const args_tag = "[ARGS]";
++
++/// Rewrites Mistral v15 tool calls only when `srv.text.native_mistral` is enabled and tools are offered.
++pub fn rewriteFor(srv: anytype, a: Allocator, text: []const u8, tools: []const Value, finished: bool) Allocator.Error![]const u8 {
++    return if (srv.text.native_mistral) rewrite(a, text, tools, finished) else text;
++}
++
++/// Complete `[TOOL_CALLS]name[ARGS]{...}` calls as `<tool_call>{"name":...,"arguments":...}</tool_call>`.
++/// While streaming (`!finished`), holds back an incomplete call or trailing partial `[TOOL_CALLS]` prefix.
++pub fn rewrite(a: Allocator, text: []const u8, tools: []const Value, finished: bool) Allocator.Error![]const u8 {
++    if (tools.len == 0 or text.len == 0) return text;
++    var at = std.mem.indexOf(u8, text, open) orelse {
++        if (!finished) {
++            const hold = reply_text.partialTag(text, open);
++            if (hold > 0) return text[0 .. text.len - hold];
++        }
++        return text;
++    };
++
++    var out: std.ArrayList(u8) = .empty;
++    var pos: usize = 0;
++    var end = text.len;
++    var rewrote = false;
++
++    while (true) {
++        const after_open = at + open.len;
++        const args_at = std.mem.indexOfPos(u8, text, after_open, args_tag) orelse {
++            if (!finished) end = at;
++            break;
++        };
++        // If another `[TOOL_CALLS]` appears before `[ARGS]`, treat the earlier opener as plain text.
++        if (std.mem.indexOfPos(u8, text[0..args_at], after_open, open)) |next_open| {
++            at = next_open;
++            continue;
++        }
++        const name = std.mem.trim(u8, text[after_open..args_at], " \t\r\n");
++        var arg_start = args_at + args_tag.len;
++        while (arg_start < text.len and (text[arg_start] == ' ' or text[arg_start] == '\t' or text[arg_start] == '\r' or text[arg_start] == '\n')) : (arg_start += 1) {}
++        if (arg_start >= text.len) {
++            if (!finished) end = at;
++            break;
++        }
++        const first = text[arg_start];
++        if (name.len == 0 or (first != '{' and first != '[')) {
++            at = std.mem.indexOfPos(u8, text, after_open, open) orelse break;
++            continue;
++        }
++        const arg_end = scanJsonContainer(text, arg_start) orelse {
++            if (!finished) end = at;
++            break;
++        };
++        try out.appendSlice(a, text[pos..at]);
++        try out.appendSlice(a, "<tool_call>{\"name\":");
++        try out.appendSlice(a, try json.stringify(a, .{ .string = name }, .{ .ascii = false }));
++        try out.appendSlice(a, ",\"arguments\":");
++        try out.appendSlice(a, text[arg_start..arg_end]);
++        try out.appendSlice(a, "}</tool_call>");
++        pos = arg_end;
++        rewrote = true;
++        at = std.mem.indexOfPos(u8, text, pos, open) orelse break;
++    }
++
++    if (!finished and end == text.len and pos < text.len) {
++        const hold = reply_text.partialTag(text[pos..], open);
++        end = text.len - hold;
++    }
++    if (!rewrote) return text[0..end];
++    try out.appendSlice(a, text[pos..end]);
++    return out.items;
++}
++
++fn scanJsonContainer(s: []const u8, start: usize) ?usize {
++    var depth: usize = 0;
++    var in_str = false;
++    var escaped = false;
++    var i = start;
++    while (i < s.len) : (i += 1) {
++        const ch = s[i];
++        if (in_str) {
++            if (escaped) {
++                escaped = false;
++            } else if (ch == '\\') {
++                escaped = true;
++            } else if (ch == '"') {
++                in_str = false;
++            }
++            continue;
++        }
++        switch (ch) {
++            '"' => in_str = true,
++            '{', '[' => depth += 1,
++            '}', ']' => {
++                if (depth == 0) return null;
++                depth -= 1;
++                if (depth == 0) return i + 1;
++            },
++            else => {},
++        }
++    }
++    return null;
++}
++
++test "tool_mistral rewrites single, multiple, and streaming calls" {
++    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
++    defer arena.deinit();
++    const a = arena.allocator();
++    const dummy = [_]Value{.null};
++    try std.testing.expectEqualStrings(
++        "hi <tool_call>{\"name\":\"get_weather\",\"arguments\":{\"city\":\"Paris\"}}</tool_call>",
++        try rewrite(a, "hi [TOOL_CALLS]get_weather[ARGS]{\"city\":\"Paris\"}", &dummy, true),
++    );
++    try std.testing.expectEqualStrings(
++        "<tool_call>{\"name\":\"a\",\"arguments\":{\"x\":\"}\"}}</tool_call><tool_call>{\"name\":\"b\",\"arguments\":{}}</tool_call>",
++        try rewrite(a, "[TOOL_CALLS]a[ARGS]{\"x\":\"}\"}[TOOL_CALLS]b[ARGS]{}", &dummy, true),
++    );
++    try std.testing.expectEqualStrings(
++        "ok ",
++        try rewrite(a, "ok [TOOL_CALLS]a[ARGS]{\"x\":", &dummy, false),
++    );
++    try std.testing.expectEqualStrings(
++        "ok ",
++        try rewrite(a, "ok [TOOL_", &dummy, false),
++    );
++    try std.testing.expectEqualStrings(
++        "no tools [TOOL_CALLS]a[ARGS]{}",
++        try rewrite(a, "no tools [TOOL_CALLS]a[ARGS]{}", &.{}, true),
++    );
++}
+diff --git a/zig/src/tensorfold.zig b/zig/src/tensorfold.zig
+index cc342fa5d0..708c8caff9 100644
+--- a/zig/src/tensorfold.zig
++++ b/zig/src/tensorfold.zig
+@@ -150,6 +150,7 @@ pub const dory_metal = @import("families/dory/metal.zig");
+ pub const minimax_m3 = @import("families/minimax_m3/minimax_m3.zig");
+ pub const hy4_flash = @import("families/hy4_flash/serve_metal.zig");
+ pub const mistral_contrastive = @import("families/mistral_contrastive/mistral_contrastive.zig");
++pub const mistral5 = @import("families/mistral5/mistral5.zig");
+ pub const hy4_contract = @import("families/hy4_flash/contract_exports.zig");
+ pub const qwen3_metal = @import("families/qwen3/metal/metal.zig");
+ pub const llama = @import("families/llama/llama.zig");
+diff --git a/zig/tests/mistral5_smoke.zig b/zig/tests/mistral5_smoke.zig
+new file mode 100644
+index 0000000000..bb16eab05e
+--- /dev/null
++++ b/zig/tests/mistral5_smoke.zig
+@@ -0,0 +1,62 @@
++//! Standalone smoke test: loads Tekken + Mistral 5 on Metal and runs greedy generation.
++const std = @import("std");
++const tk_mod = @import("tekken");
++const m5 = @import("mistral5");
++
++pub fn main(init: std.process.Init) !void {
++    const gpa = init.gpa;
++    const io = init.io;
++    const args = try init.minimal.args.toSlice(init.arena.allocator());
++    if (args.len < 2) {
++        std.debug.print("usage: tf-m5-smoke <model-dir> [prompt] [max-new]\n", .{});
++        return error.InvalidArguments;
++    }
++    const dir = args[1];
++    const prompt_str = if (args.len >= 3) args[2] else "<s>[MODEL_SETTINGS]{\"reasoning_effort\": \"none\"}[/MODEL_SETTINGS][INST]What is 2 + 2? Reply with just the number.[/INST]";
++    const max_new: usize = if (args.len >= 4) try std.fmt.parseInt(usize, args[3], 10) else 64;
++
++    const t_tok0 = std.Io.Clock.awake.now(io).toNanoseconds();
++    var tok = try tk_mod.Tekken.load(io, gpa, dir);
++    defer tok.deinit();
++    const t_tok1 = std.Io.Clock.awake.now(io).toNanoseconds();
++    std.debug.print("tekken loaded in {d:.2}s (vocab={d}, special={d})\n", .{ @as(f64, @floatFromInt(t_tok1 - t_tok0)) / 1e9, tok.vocab_size, tok.num_special });
++
++    const ids = try tok.encodeAlloc(gpa, prompt_str, true);
++    defer gpa.free(ids);
++    std.debug.print("prompt ({d} tokens): {any}\n", .{ ids.len, ids });
++
++    const m = try m5.backend.Metal.init(gpa, io, dir, 1, 4096);
++    defer m.deinit();
++    m.resetSlot(0);
++
++    const t_pf0 = std.Io.Clock.awake.now(io).toNanoseconds();
++    var pos: usize = 0;
++    while (pos < ids.len) {
++        const chunk = @min(ids.len - pos, m5.backend.gpu_rows);
++        const is_last = (pos + chunk == ids.len);
++        try m.forwardSlot(0, ids[pos .. pos + chunk], is_last);
++        pos += chunk;
++    }
++    const t_pf1 = std.Io.Clock.awake.now(io).toNanoseconds();
++    const pf_s = @as(f64, @floatFromInt(t_pf1 - t_pf0)) / 1e9;
++    std.debug.print("prefill {d} tok in {d:.3}s ({d:.1} tok/s)\n", .{ ids.len, pf_s, @as(f64, @floatFromInt(ids.len)) / pf_s });
++
++    const logits = m.slotLogits(0);
++    var next = m5.backend.greedy(logits);
++    std.debug.print("first token: {d} (logit={d:.4})\n", .{ next, logits[next] });
++
++    var gen: std.ArrayList(u32) = .empty;
++    defer gen.deinit(gpa);
++    const t_d0 = std.Io.Clock.awake.now(io).toNanoseconds();
++    for (0..max_new) |_| {
++        try gen.append(gpa, next);
++        if (next == 2) break;
++        try m.forwardSlot(0, &.{next}, true);
++        next = m5.backend.greedy(m.slotLogits(0));
++    }
++    const t_d1 = std.Io.Clock.awake.now(io).toNanoseconds();
++    const d_s = @as(f64, @floatFromInt(t_d1 - t_d0)) / 1e9;
++    const decoded = try tok.decodeAlloc(gpa, gen.items);
++    defer gpa.free(decoded);
++    std.debug.print("decoded ({d} tok, {d:.2}s, {d:.1} tok/s):\n{s}\n", .{ gen.items.len, d_s, @as(f64, @floatFromInt(gen.items.len)) / @max(d_s, 1e-6), decoded });
++}

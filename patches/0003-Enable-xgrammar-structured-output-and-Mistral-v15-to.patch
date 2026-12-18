@@ -1,0 +1,272 @@
+From 62ef61e29145fd2a2ca3e4b362143583acf33606 Mon Sep 17 00:00:00 2001
+From: BobClawblaw <288991054+BobClawblaw@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 16:57:53 -0600
+Subject: [PATCH 3/4] Enable xgrammar structured output and Mistral v15 tool
+ grammar
+
+- Add optional Text.grammar_tokenizer_json hook and synthesize a GPT-2 ByteLevel HF tokenizer.json from Tekken v15 (freed after Compiler.open), keeping only </s>, [TOOL_CALLS], and [ARGS] from special tokens so other specials stay masked.
+- Use Text.vocabSize() in Server.compilerFor when a synthesized tokenizer JSON is provided (no config.json required).
+- Add .mistral style to tool_grammar.zig for [TOOL_CALLS]name[ARGS]{...} (both required and optional strict calls) plus unit test coverage.
+- Align Mistral v15 [MODEL_SETTINGS] json_object hint to {"type": "object"}.
+- Flip mistral5_metal Info.structures = true.
+- Pass thinking and reasoning (instead of reasoning alone) to checkFeatures in chat.zig so reasoning_optional backends do not defer grammar activation until [/THINK] when thinking is off.
+---
+ zig/src/native/mistral5_metal.zig |  2 +-
+ zig/src/server/chat.zig           |  2 +-
+ zig/src/server/mistral5_text.zig  | 64 ++++++++++++++++++++++++++++++-
+ zig/src/server/model_text.zig     |  7 ++++
+ zig/src/server/server.zig         | 16 +++++---
+ zig/src/server/tool_grammar.zig   | 32 ++++++++++++++--
+ 6 files changed, 110 insertions(+), 13 deletions(-)
+
+diff --git a/zig/src/native/mistral5_metal.zig b/zig/src/native/mistral5_metal.zig
+index d73a975ac3..7471eed13e 100644
+--- a/zig/src/native/mistral5_metal.zig
++++ b/zig/src/native/mistral5_metal.zig
+@@ -129,7 +129,7 @@ fn inner(a: A, gpa: A, io: std.Io, o: api.Open, problem: *[]const u8) !api.Opene
+         .lanes = streams,
+         .context_window = capacity,
+         .prefill_step = family.backend.gpu_rows,
+-        .structures = false,
++        .structures = true,
+         .thinking_budget = false,
+         .reasoning = true,
+         .reasoning_optional = true,
+diff --git a/zig/src/server/chat.zig b/zig/src/server/chat.zig
+index 28ec14121c..9bd47cfacb 100644
+--- a/zig/src/server/chat.zig
++++ b/zig/src/server/chat.zig
+@@ -434,7 +434,7 @@ pub fn prepare(srv: *Server, cx: *Cx, initial: Input, gone: anytype) Failure!Pre
+     if (request.handoff != null and input.max_tokens != null and input.max_tokens.? > 1)
+         return cx.refuse("kv_transfer_params.mcdma_handoff: max_tokens/max_completion_tokens must be at most 1; this request exports a prompt state");
+     if (request.handoff != null) request.max_tokens = @min(request.max_tokens, 1);
+-    try srv.checkFeatures(cx, f, input.tools.len > 0, reasoning, rendered.ids, input.tools, &request);
++    try srv.checkFeatures(cx, f, input.tools.len > 0, thinking and reasoning, rendered.ids, input.tools, &request);
+     server_mod.nameStructure(input.format, &request);
+     errdefer srv.release(false, request);
+     if (reasoning) {
+diff --git a/zig/src/server/mistral5_text.zig b/zig/src/server/mistral5_text.zig
+index b9e31fc956..a00577de50 100644
+--- a/zig/src/server/mistral5_text.zig
++++ b/zig/src/server/mistral5_text.zig
+@@ -83,6 +83,7 @@ pub const Mistral5Text = struct {
+             .template_source = source,
+             .special = special,
+             .added = added,
++            .grammar_tokenizer_json = grammarTokenizerJson,
+         } };
+     }
+ 
+@@ -196,6 +197,67 @@ pub const Mistral5Text = struct {
+         return id < t.tok.num_special and t.tok.special_is_control[id];
+     }
+ 
++    fn byteToUnicode(b: u8) u21 {
++        if ((b >= 33 and b <= 126) or (b >= 161 and b <= 172) or b >= 174) return b;
++        if (b <= 32) return 256 + @as(u21, b);
++        if (b <= 160) return 289 + @as(u21, b - 127);
++        return 323; // 0xAD
++    }
++
++    fn appendByteLevelJson(a: A, out: *std.ArrayList(u8), raw: []const u8) A.Error!void {
++        var u8buf: [4]u8 = undefined;
++        for (raw) |b| {
++            const cp = byteToUnicode(b);
++            if (cp == '"') {
++                try out.appendSlice(a, "\\\"");
++            } else if (cp == '\\') {
++                try out.appendSlice(a, "\\\\");
++            } else {
++                const n = std.unicode.utf8Encode(cp, &u8buf) catch unreachable;
++                try out.appendSlice(a, u8buf[0..n]);
++            }
++        }
++    }
++
++    /// Synthesizes a minimal HF ByteLevel tokenizer.json for xgrammar (Tekken has no tokenizer.json).
++    /// Non-EOS control/special tokens are omitted so xgrammar masks them out whenever a grammar is active;
++    /// `[TOOL_CALLS]` and `[ARGS]` stay present so required/optional tool grammars match native tokens.
++    fn grammarTokenizerJson(ctx: *anyopaque, a: A) A.Error![]u8 {
++        const t = self(ctx);
++        var out: std.ArrayList(u8) = .empty;
++        errdefer out.deinit(a);
++        try out.ensureTotalCapacity(a, @as(usize, t.tok.vocab_size) * 40 + 128);
++        try out.appendSlice(a, "{\"version\":\"1.0\",\"model\":{\"vocab\":{}},\"added_tokens\":[");
++        var first = true;
++        var num_buf: [16]u8 = undefined;
++        for (0..t.tok.num_special) |i| {
++            const id: u32 = @intCast(i);
++            const s = t.tok.specials[i];
++            const keep = (id == t.eos[0]) or std.mem.eql(u8, s, "[TOOL_CALLS]") or std.mem.eql(u8, s, "[ARGS]");
++            if (!keep) continue;
++            if (!first) try out.append(a, ',');
++            first = false;
++            try out.appendSlice(a, "{\"id\":");
++            try out.appendSlice(a, std.fmt.bufPrint(&num_buf, "{d}", .{id}) catch unreachable);
++            try out.appendSlice(a, ",\"content\":\"");
++            try appendByteLevelJson(a, &out, s);
++            try out.appendSlice(a, "\"}");
++        }
++        var id: u32 = @intCast(t.tok.num_special);
++        while (id < t.tok.vocab_size) : (id += 1) {
++            const raw = t.tok.tokenBytes(id) orelse continue;
++            if (!first) try out.append(a, ',');
++            first = false;
++            try out.appendSlice(a, "{\"id\":");
++            try out.appendSlice(a, std.fmt.bufPrint(&num_buf, "{d}", .{id}) catch unreachable);
++            try out.appendSlice(a, ",\"content\":\"");
++            try appendByteLevelJson(a, &out, raw);
++            try out.appendSlice(a, "\"}");
++        }
++        try out.appendSlice(a, "],\"decoder\":{\"type\":\"ByteLevel\"}}");
++        return out.toOwnedSlice(a);
++    }
++
+     fn source(_: *anyopaque) []const u8 {
+         return "enable_thinking reasoning_effort [\"none\", \"low\", \"high\", \"max\"] <think> </think> native Mistral v15";
+     }
+@@ -277,7 +339,7 @@ pub const Mistral5Text = struct {
+                                     wrote_field = true;
+                                 };
+                             } else if (std.mem.eql(u8, rft, "json_object")) {
+-                                try pushCtrl(a, &out, "\"json_schema\": {\"anyOf\": [{\"type\": \"object\"}, {\"type\": \"array\"}]}");
++                                try pushCtrl(a, &out, "\"json_schema\": {\"type\": \"object\"}");
+                                 wrote_field = true;
+                             }
+                         }
+diff --git a/zig/src/server/model_text.zig b/zig/src/server/model_text.zig
+index cd449a713a..f564008218 100644
+--- a/zig/src/server/model_text.zig
++++ b/zig/src/server/model_text.zig
+@@ -216,6 +216,8 @@ pub const Text = struct {
+         token_bytes: ?*const fn (ctx: *anyopaque, a: Allocator, id: u32) Allocator.Error!?[]u8 = null,
+         /// Borrowed vocabulary piece for `id` with no allocation; null when the tokenizer cannot lend one.
+         token_piece: ?*const fn (ctx: *anyopaque, id: u32) ?[]const u8 = null,
++        /// Optional synthesized HF tokenizer.json for checkpoints without one (e.g. Tekken v15).
++        grammar_tokenizer_json: ?*const fn (ctx: *anyopaque, a: Allocator) Allocator.Error![]u8 = null,
+     };
+ 
+     pub fn encode(t: Text, a: Allocator, text: []const u8, add_special: bool) Error![]u32 {
+@@ -308,4 +310,9 @@ pub const Text = struct {
+         const f = t.vtable.special orelse return false;
+         return f(t.ctx, id);
+     }
++
++    pub fn grammarTokenizerJson(t: Text, a: Allocator) Allocator.Error!?[]u8 {
++        const f = t.vtable.grammar_tokenizer_json orelse return null;
++        return try f(t.ctx, a);
++    }
+ };
+diff --git a/zig/src/server/server.zig b/zig/src/server/server.zig
+index 4c6bcb6e0a..efaffa424f 100644
+--- a/zig/src/server/server.zig
++++ b/zig/src/server/server.zig
+@@ -438,7 +438,9 @@ pub const Server = struct {
+         const a = srv.arena.allocator();
+         problem.* = blk: {
+             const dir = std.Io.Dir.cwd();
+-            const tok = srv.config.release_tokenizer_json orelse blk_tok: {
++            const custom_tok = srv.text.grammarTokenizerJson(srv.gpa) catch break :blk "out of memory";
++            defer if (custom_tok) |ct| srv.gpa.free(ct);
++            const tok = custom_tok orelse srv.config.release_tokenizer_json orelse blk_tok: {
+                 for ([_][]const []const u8{
+                     &.{ srv.config.model_dir, "tokenizer.json" },
+                     &.{ srv.config.model_dir, "tokenizer-compat", "tokenizer.json" },
+@@ -449,12 +451,14 @@ pub const Server = struct {
+                 }
+                 break :blk "the checkpoint has no tokenizer.json";
+             };
+-            const cfg_text = dir.readFileAlloc(srv.io, std.fs.path.join(a, &.{ srv.config.model_dir, "config.json" }) catch break :blk "out of memory", a, .limited(16 << 20)) catch break :blk "the checkpoint has no config.json";
+-            const cfg = switch (json.parse(a, cfg_text) catch break :blk "out of memory") {
+-                .ok => |v| v,
+-                .err => break :blk "config.json is not JSON",
++            const vocab = if (custom_tok != null) srv.text.vocabSize() else blk_v: {
++                const cfg_text = dir.readFileAlloc(srv.io, std.fs.path.join(a, &.{ srv.config.model_dir, "config.json" }) catch break :blk "out of memory", a, .limited(16 << 20)) catch break :blk "the checkpoint has no config.json";
++                const cfg = switch (json.parse(a, cfg_text) catch break :blk "out of memory") {
++                    .ok => |v| v,
++                    .err => break :blk "config.json is not JSON",
++                };
++                break :blk_v grammar.vocabSize(cfg) orelse break :blk "structured output needs the checkpoint's config.json vocab_size";
+             };
+-            const vocab = grammar.vocabSize(cfg) orelse break :blk "structured output needs the checkpoint's config.json vocab_size";
+             var err: [512]u8 = undefined;
+             const c = a.create(api.grammar.Compiler) catch break :blk "out of memory";
+             const ends = if (calls) @import("chat_inkling2.zig").grammarEnds(srv, a, srv.eos) catch break :blk "out of memory" else srv.eos;
+diff --git a/zig/src/server/tool_grammar.zig b/zig/src/server/tool_grammar.zig
+index 8a368a401d..3ba3c243e5 100644
+--- a/zig/src/server/tool_grammar.zig
++++ b/zig/src/server/tool_grammar.zig
+@@ -15,7 +15,7 @@ const Cx = errors.Cx;
+ const Allocator = std.mem.Allocator;
+ 
+ /// The template's call envelope, with XML parameters or JSON arguments.
+-pub const Style = enum { xml, json, gemma, glm, minimax, deepseek };
++pub const Style = enum { xml, json, gemma, glm, minimax, deepseek, mistral };
+ 
+ const probe = "tfprobe_fn";
+ const key = "tfprobe_k";
+@@ -29,6 +29,7 @@ const value_blanks = 32;
+ /// The style of `rendered`, a turn that calls `probe` with {key: "v"}; null: markup this grammar does not write.
+ pub fn style(rendered: []const u8) ?Style {
+     if (deepseek.isStyle(rendered, probe, key)) return .deepseek;
++    if (std.mem.indexOf(u8, rendered, "[TOOL_CALLS]" ++ probe ++ "[ARGS]{") != null) return .mistral;
+     if (std.mem.indexOf(u8, rendered, "<|tool_call>call:" ++ probe ++ "{") != null) return .gemma;
+     if (std.mem.indexOf(u8, rendered, mm ++ "<invoke name=\"" ++ probe ++ "\">") != null) return .minimax;
+     const at = std.mem.lastIndexOf(u8, rendered, "<tool_call>") orelse return null;
+@@ -193,16 +194,17 @@ fn more(a: Allocator, ws: Value, one: Value) Allocator.Error!Value {
+ 
+ /// A call tag for the non-DSML styles: the opener all calls share, what follows it in each call, the closer.
+ fn callTag(a: Allocator, s: Style, tools: []const Value, all: bool) Allocator.Error!Value {
+-    const open: []const u8 = if (s == .gemma) "<|tool_call>" else "<tool_call>";
++    const open: []const u8 = if (s == .gemma) "<|tool_call>" else if (s == .mistral) "[TOOL_CALLS]" else "<tool_call>";
+     const bodies = try a.alloc(Value, tools.len);
+     var close: []const u8 = "";
+     for (tools, bodies) |t, *b| {
+         const parts = (try anyCall(a, s, &.{t}, all)).get("elements").?.array;
+-        close = parts[parts.len - 1].strField("value").?;
++        close = if (s == .mistral) "" else parts[parts.len - 1].strField("value").?;
++        const body_end = if (s == .mistral) parts.len else parts.len - 1;
+         var body: std.ArrayList(Value) = .empty;
+         const rest = parts[0].strField("value").?[open.len..];
+         if (rest.len > 0) try body.append(a, try constant(a, rest));
+-        try body.appendSlice(a, parts[1 .. parts.len - 1]);
++        try body.appendSlice(a, parts[1..body_end]);
+         b.* = try node(a, "sequence", &.{.{ "elements", .{ .array = body.items } }});
+     }
+     const content = if (bodies.len == 1) bodies[0] else try node(a, "or", &.{.{ "elements", .{ .array = bodies } }});
+@@ -249,6 +251,10 @@ fn call(a: Allocator, s: Style, name: []const u8, schema: Value, constrained: bo
+             try constant(a, try std.fmt.allocPrint(a, "<tool_call>{s}", .{name})), try arguments(a, schema, "glm_xml"),
+             try constant(a, "</tool_call>"),
+         }),
++        .mistral => try list(a, &.{
++            try constant(a, try std.fmt.allocPrint(a, "[TOOL_CALLS]{s}[ARGS]", .{name})),
++            try arguments(a, schema, "json"),
++        }),
+     };
+     return node(a, "sequence", &.{.{ "elements", elements }});
+ }
+@@ -298,6 +304,24 @@ test "the probe call's markup picks the style" {
+     try std.testing.expectEqual(Style.gemma, style("<|tool_call>call:tfprobe_fn{tfprobe_k:<|\"|>v<|\"|>}<tool_call|>").?);
+     try std.testing.expectEqual(Style.glm, style("</think><tool_call>tfprobe_fn<arg_key>tfprobe_k</arg_key><arg_value>v</arg_value></tool_call>").?);
+     try std.testing.expectEqual(Style.minimax, style("</mm:think>" ++ mm ++ "<tool_call>\n" ++ mm ++ "<invoke name=\"tfprobe_fn\">" ++ mm ++ "<tfprobe_k>v" ++ mm ++ "</tfprobe_k>" ++ mm ++ "</invoke>\n" ++ mm ++ "</tool_call>").?);
++    try std.testing.expectEqual(Style.mistral, style("[INST]x[/INST][TOOL_CALLS]tfprobe_fn[ARGS]{\"tfprobe_k\":\"v\"}</s>").?);
++}
++
++test "Mistral v15 tool grammar emits [TOOL_CALLS]name[ARGS]{...} for required and optional calls" {
++    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
++    defer arena.deinit();
++    const a = arena.allocator();
++    const tools = (try json.parse(a, "[{\"name\":\"book_flight\",\"strict\":true,\"parameters\":{\"type\":\"object\",\"properties\":{\"from\":{\"type\":\"string\"}},\"required\":[\"from\"]}},{\"name\":\"get_weather\"}]")).ok;
++    const single = try build(a, .mistral, tools.array[0..1], false);
++    try std.testing.expect(std.mem.indexOf(u8, single, "[TOOL_CALLS]book_flight[ARGS]") != null);
++    try std.testing.expect(std.mem.indexOf(u8, single, "\"type\":\"star\"") == null);
++    const many = try build(a, .mistral, tools.array, true);
++    try std.testing.expect(std.mem.indexOf(u8, many, "[TOOL_CALLS]get_weather[ARGS]") != null);
++    try std.testing.expect(std.mem.indexOf(u8, many, "\"type\":\"star\"") != null);
++    const opt = try optional(a, .mistral, tools.array, false, true);
++    try std.testing.expect(std.mem.indexOf(u8, opt, "\"begin\":\"[TOOL_CALLS]\"") != null);
++    try std.testing.expect(std.mem.indexOf(u8, opt, "book_flight[ARGS]") != null);
++    try std.testing.expect(std.mem.indexOf(u8, opt, "\"end\":\"\"") != null);
+ }
+ 
+ test "MiniMax-M3's grammar: one call block, invokes in minimax_m3_xml, more of them only with parallel calls" {

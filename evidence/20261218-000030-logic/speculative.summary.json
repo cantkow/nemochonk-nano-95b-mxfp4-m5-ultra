@@ -1,0 +1,65 @@
+{
+ "ok": true,
+ "summary": "drafted 177.5 vs plain 115.6 tok/s (1.54x); greedy parity 4/4 exact; engine 2.17 tok/rnd, 54% accept, 12.2 ms/rnd",
+ "metrics": {
+  "drafted_tps": 177.5,
+  "plain_tps": 115.6,
+  "speedup": 1.54,
+  "drafting_active": true,
+  "undrafted_supported": true,
+  "parity_passed": 4,
+  "parity_total": 4,
+  "parity_failed": [],
+  "errors": 0,
+  "engine": {
+   "requests": 4,
+   "prompt": 167,
+   "cached": 0,
+   "tokens": 1024,
+   "rounds": 473,
+   "accepted": 547,
+   "proposed": 1009,
+   "tokens_a_round": 2.165,
+   "drafts_a_round": 2.133,
+   "accept_rate": 0.5421,
+   "ms_a_round": 12.2
+  },
+  "by_phase": {
+   "prose": {
+    "drafted_tps": 150.7,
+    "plain_tps": 115.4,
+    "speedup": 1.31,
+    "drafted_ttft": null,
+    "exact": true,
+    "drafted_sha": "e3b0c44298fc"
+   },
+   "code": {
+    "drafted_tps": 177.9,
+    "plain_tps": 115.0,
+    "speedup": 1.55,
+    "drafted_ttft": null,
+    "exact": true,
+    "drafted_sha": "e3b0c44298fc"
+   },
+   "structured": {
+    "drafted_tps": 220.2,
+    "plain_tps": 117.3,
+    "speedup": 1.88,
+    "drafted_ttft": 0.056,
+    "exact": true,
+    "drafted_sha": "fa111d7ef0bc"
+   },
+   "list": {
+    "drafted_tps": 161.1,
+    "plain_tps": 114.8,
+    "speedup": 1.4,
+    "drafted_ttft": null,
+    "exact": true,
+    "drafted_sha": "e3b0c44298fc"
+   }
+  }
+ },
+ "name": "speculative",
+ "type": "speculative",
+ "seconds": 14.9
+}

@@ -1,0 +1,70 @@
+# Recipe defaults for Mistral 5 Nano Preview (NemoChonk-Nano-95B-A7B-Preview, MXFP4/BF16)
+# with MTP-3 speculative decoding and 30-layer Pixtral vision on Apple M5 Ultra
+# (TensorFold native Metal 4 NAX, 131,072 context, ~66.30 GiB total Metal residency).
+
+[model]
+base_model = "mistralai/NemoChonk-Nano-95B-A7B-Preview"
+base_revision = "734979ee6f2e51b194a223139ce58b00f7a6dde2"
+served_name = "NemoChonk.2026.Nano.95BA7B.MXFP4-MiSTRAL"
+alias = "Mistral-5-Nano-NemoChonk"
+weights_status = "Official public Hugging Face checkpoint (63.33 GB / 58.98 GiB on disk; no re-quantization required)"
+format = "mxfp4"
+architecture = "mistral5 hybrid (72 layers / 40 blocks, 512 routed experts top-10, 1 shared expert, DSA topk=2048, GDP chunked WY, 3-stream wide residuals)"
+routed_expert_format = "mxfp4 (packed UE8M0 group-32)"
+backbone_disk_format = "bf16 (FP8 E4M3 metadata; dense/attention/shared/embed/lm_head kept BF16 for NAX prefill)"
+backbone_runtime_format = "q8_g64 dense decode weights + q4_g32 draft-only lm_head via TF_M5_Q8=1 (4.44 GiB)"
+tokenizer = "tekken v15 (262,144 vocab, 1,000 special tokens)"
+mtp_format = "mtp_layers.0, depth=3, dsa topk=2048 (1.74 GiB; bundled in checkpoint)"
+vision_format = "pixtral 30-layer ViT, 14x14 patch, max 1540x1540, 2x2 patch_merge (3.11 GiB + 0.71 GiB scratch; bundled in checkpoint)"
+max_position_embeddings = 1048576
+license = "Mistral 5 Ecosystem Open-Weight License (modified MIT; commercial license required for MaaS or >$1B/yr revenue)"
+
+[engine]
+tensorfold_repo = "https://github.com/BobClawblaw/TensorFold.git"
+tensorfold_mirror = "https://recipes.c21r.com/git/TensorFold.git"
+upstream_repo = "https://github.com/ashhart/TensorFold.git"
+upstream_base_sha = "c44436b7a5c0c5775b97288384bca9780fcfc7b1"
+tensorfold_branch = "feat/nemochonk-metal"
+tensorfold_sha = "c6937527ce097c9889002a49d41ee63b0017b6ea"
+measured_commit_note = "Qualification run 20261218-000030-logic ran on 92543f85dc; c6937527ce only scrubs a hardcoded fallback path in zig/tests/mistral5_smoke.zig, leaving the tensorfold-native binary byte-identical."
+minimum_zig_version = "0.17.0"
+build_cmd = "zig build native -Doptimize=ReleaseFast"
+binary_sha256 = "ae9711a9b3b24958bb9aac724152580facd68a661b6cce1ba5a64ededfc5a361"
+pr_diff = "patches/feat-nemochonk-metal.diff"
+pr_commits = 4
+
+[hardware]
+tested_on = "1x Apple M5 Ultra (256 GB unified memory), macOS 27.2.1 (Metal 4 NAX)"
+minimum_memory_gb = 96
+measured_metal_gib = 66.30
+load_time_s = 9.4
+
+[local]
+host = "0.0.0.0"
+port = 8888
+
+[serve]
+context = 131072
+max_tokens = 32768
+keep_warm = 86400
+parallel = 1
+thinking_default = false
+temperature = 1.0
+top_p = 1.0
+min_p = 0.005
+drafts = true
+vision = true
+vision_urls = false
+
+[env]
+TF_M5_Q8 = "1"
+TENSORFOLD_NO_UPDATE_CHECK = "1"
+
+[links]
+dossier = "https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-000030-logic/"
+logic = "https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/"
+recipe_page = "https://recipes.c21r.com/recipe/nemochonk-nano-95b-mxfp4-m5-ultra/"
+pr_page = "https://recipes.c21r.com/recipe/nemochonk-nano-95b-mxfp4-m5-ultra/pr/"
+pr_diff_raw = "https://recipes.c21r.com/raw/nemochonk-nano-95b-mxfp4-m5-ultra/patches/feat-nemochonk-metal.diff"
+archive = "https://recipes.c21r.com/archives/nemochonk-nano-95b-mxfp4-m5-ultra.tar.gz"
+github = "https://github.com/BobClawblaw/nemochonk-nano-95b-mxfp4-m5-ultra"

@@ -1,0 +1,100 @@
+{
+ "target": "nemochonk-nano-95b-mxfp4-m5",
+ "plan": "logic",
+ "url": "http://127.0.0.1:8888",
+ "model": "NemoChonk.2026.Nano.95BA7B.MXFP4-MiSTRAL",
+ "started": "20261218-000030",
+ "started_utc": "2026-12-18T00:00:30Z",
+ "status": "done",
+ "checks": [
+  {
+   "name": "logic-off",
+   "type": "logic",
+   "ok": true,
+   "summary": "logic (thinking off): 10/10 right; 0 errors, 0 cut at 16384 tok",
+   "seconds": 48.9
+  },
+  {
+   "name": "logic-thinking",
+   "type": "logic",
+   "ok": true,
+   "summary": "logic (thinking on): 10/10 right; 0 errors, 0 cut at 50176 tok, 10/10 reasoned (avg 2303 chars), 0 leaks",
+   "seconds": 41.8
+  },
+  {
+   "name": "mmlu",
+   "type": "mmlu",
+   "ok": null,
+   "summary": "mmlu (thinking off): 34/57 (59.6%, 57 subj x 1); 0 errors, 1 cut, 138.6 tok/s (20s)",
+   "seconds": 19.9
+  },
+  {
+   "name": "gsm8k",
+   "type": "gsm8k",
+   "ok": null,
+   "summary": "gsm8k (thinking off): 39/50 (78.0%); 0 errors, 1 cut, 188.0 tok/s (43s)",
+   "seconds": 43.4
+  },
+  {
+   "name": "prefill",
+   "type": "prefill",
+   "ok": true,
+   "summary": "4389 tokens 6570.4 tok/s (0.668 s), 17522 tokens 6807.3 tok/s (2.574 s), 34962 tokens 6591.6 tok/s (5.304 s)",
+   "seconds": 8.7
+  },
+  {
+   "name": "agentic-hermes",
+   "type": "agentic",
+   "ok": true,
+   "summary": "right; 6 replies, 4/4 trail modules read, 0 repeat reads, longest identical run 1, peak prompt 21433 tokens; turn1 11774 tok @ 6187.1 tok/s (1.903s), warm cache 0.0% (avg ttft 2.7s), 17.9 s",
+   "seconds": 17.9
+  },
+  {
+   "name": "structured",
+   "type": "structured",
+   "ok": true,
+   "summary": "18/18 obey, drafted == plain 12/12; a bad regex -> 400",
+   "seconds": 13.6
+  },
+  {
+   "name": "tools",
+   "type": "tools",
+   "ok": false,
+   "summary": "3/5 tool cases right; failed named (calls ['book_flight', 'book_flight']); named/stream (calls ['book_flight', 'book_flight'])",
+   "seconds": 3.0
+  },
+  {
+   "name": "vision",
+   "type": "vision",
+   "ok": true,
+   "summary": "vision: 6/6 right; 0 errors, 0 cut, 124.9 tok/s",
+   "seconds": 1.7
+  },
+  {
+   "name": "speculative",
+   "type": "speculative",
+   "ok": true,
+   "summary": "drafted 177.5 vs plain 115.6 tok/s (1.54x); greedy parity 4/4 exact; engine 2.17 tok/rnd, 54% accept, 12.2 ms/rnd",
+   "seconds": 14.9
+  }
+ ],
+ "identity": {
+  "engine_commit": {
+   "value": "92543f85dc",
+   "exit": 0
+  },
+  "binary_sha256": {
+   "value": "ae9711a9b3b24958bb9aac724152580facd68a661b6cce1ba5a64ededfc5a361",
+   "exit": 0
+  },
+  "served_model": {
+   "value": "{\"object\": \"list\", \"data\": [{\"id\": \"NemoChonk.2026.Nano.95BA7B.MXFP4-MiSTRAL\", \"object\": \"model\", \"created\": 1797552030, \"owned_by\": \"tensorfold\", \"capabilities\": {\"text_generation\": true, \"context_fitted\": false, \"call_gates\": false, \"loop_guard\": false, \"thinking_budget\": false, \"reasoning\": true, \"reasoning_optional\": true, \"answer_limit\": false, \"structures\": true, \"logprobs\": false, \"penalties\": false, \"repetition_penalty\": false, \"prompt_logprobs\": false, \"prompt_cache\": false, \"cache_salt\": false, \"confidential_keep\": false, \"warm_turns\": false, \"plain_only\": false, \"decides\": false, \"pictures\": false, \"video\": false, \"greedy_only\": false, \"slide_conversations\": false, \"folded_memory\": false, \"pocket_usage\": false, \"vision\": true, \"speech\": false, \"embeddings\": false, \"readouts\": false, \"rerank\": false, \"thinking_switch\": true, \"thinking_applicable\": true, \"limits\": {\"max_images_per_request\": 4, \"max_videos_per_request\": null, \"context_window\": 131072, \"max_output_tokens\": 131071, \"default_output_tokens\": 32768, \"tools\": true, \"tool_choice_required\": true}}, \"context_length\": 131072, \"max_model_len\": 131072, \"reasoning\": {\"default_enabled\": false, \"supported_efforts\": [\"max\", \"high\", \"low\", \"none\"]}, \"input_types\": [\"text\", \"image\"]}, {\"id\": \"Mistral-5-Nano-NemoChonk\", \"object\": \"model\", \"created\": 1797552030, \"owned_by\": \"tensorfold\", \"capabilities\": {\"text_generation\": true, \"context_fitted\": false, \"call_gates\": false, \"loop_guard\": false, \"thinking_budget\": false, \"reasoning\": true, \"reasoning_optional\": true, \"answer_limit\": false, \"structures\": true, \"logprobs\": false, \"penalties\": false, \"repetition_penalty\": false, \"prompt_logprobs\": false, \"prompt_cache\": false, \"cache_salt\": false, \"confidential_keep\": false, \"warm_turns\": false, \"plain_only\": false, \"decides\": false, \"pictures\": false, \"video\": false, \"greedy_only\": false, \"slide_conversations\": false, \"folded_memory\": false, \"pocket_usage\": false, \"vision\": true, \"speech\": false, \"embeddings\": false, \"readouts\": false, \"rerank\": false, \"thinking_switch\": true, \"thinking_applicable\": true, \"limits\": {\"max_images_per_request\": 4, \"max_videos_per_request\": null, \"context_window\": 131072, \"max_output_tokens\": 131071, \"default_output_tokens\": 32768, \"tools\": true, \"tool_choice_required\": true}}, \"context_length\": 131072, \"max_model_len\": 131072, \"reasoning\": {\"default_enabled\": false, \"supported_efforts\": [\"max\", \"high\", \"low\", \"none\"]}, \"input_types\": [\"text\", \"image\"]}]}",
+   "exit": 0
+  },
+  "chip": {
+   "value": "Apple M5 Ultra\n274877906944",
+   "exit": 0
+  }
+ },
+ "finished": "20261218-000404"
+}

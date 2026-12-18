@@ -1,0 +1,35 @@
+{
+ "ok": null,
+ "summary": "gsm8k (thinking off): 39/50 (78.0%); 0 errors, 1 cut, 188.0 tok/s (43s)",
+ "metrics": {
+  "bench": "gsm8k",
+  "mode": "thinking off",
+  "thinking": false,
+  "passed": 39,
+  "cases": 50,
+  "pct": 78.0,
+  "errors": 0,
+  "cut": 1,
+  "missed": [
+   0,
+   6,
+   8,
+   11,
+   14,
+   16,
+   25,
+   32,
+   39,
+   43,
+   45
+  ],
+  "max_tokens": 1536,
+  "elapsed_s": 43.4,
+  "avg_s": 0.87,
+  "avg_tokens": 163.3,
+  "avg_tps": 188.0
+ },
+ "name": "gsm8k",
+ "type": "gsm8k",
+ "seconds": 43.4
+}

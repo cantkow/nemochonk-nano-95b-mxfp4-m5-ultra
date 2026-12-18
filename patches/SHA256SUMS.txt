@@ -1,0 +1,5 @@
+991d7e69b9ce9a90a746b8fdca3d24bb8a7d65570020dce98ff9826c846c7543  0001-Add-native-Metal-Mistral-5-NemoChonk-family-and-Tekk.patch
+272f715983cd1117e172a235ad3195e5bc66b7fa012c878ff7613207894dab45  0002-mistral5-optimize-Metal-4-NAX-prefill-and-concurrent.patch
+f3f1d5433c158762d0153637a6a592ec7b0713dda1578b2dc0c101e8d0c51ab6  0003-Enable-xgrammar-structured-output-and-Mistral-v15-to.patch
+826960b90d3d2d9d2b5373f241e6a68521117776c8265316e72487ee51ad1025  0004-mistral5-add-MTP-3-speculative-decoding-and-Pixtral-.patch
+23917a8b6a8375cdc0c6725a65983d498b65c7688f222d180f91c9de6956f2f1  feat-nemochonk-metal.diff

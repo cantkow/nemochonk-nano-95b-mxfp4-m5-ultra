@@ -1,0 +1,6 @@
+# Copy to nemochonk-nano-95b-mxfp4-m5.local.toml (git-ignored) and fill in local paths.
+[vars]
+harness_dir = "/path/to/recipe-harness"
+engine_dir = "/path/to/TensorFold-nemochonk"
+server_log = "/path/to/.cache/tensorfold-nemochonk/server.log"
+port = "8888"
