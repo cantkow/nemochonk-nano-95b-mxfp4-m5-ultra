@@ -1,5 +1,5 @@
 From c6937527ce097c9889002a49d41ee63b0017b6ea Mon Sep 17 00:00:00 2001
-From: BobClawblaw <288991054+BobClawblaw@users.noreply.github.com>
+From: Christian Antkow <368362952+cantkow@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 18:00:05 -0600
 Subject: [PATCH 4/5] mistral5: add MTP-3 speculative decoding and Pixtral
  vision encoder

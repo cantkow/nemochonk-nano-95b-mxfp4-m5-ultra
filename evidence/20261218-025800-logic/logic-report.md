@@ -1,7 +1,7 @@
 # Logic Assessment Findings: nemochonk-nano-95b-mxfp4-m5
 
 - Model: `NemoChonk.2026.Nano.95BA7B.MXFP4-MiSTRAL`
-- Recipe: [BobClawblaw/nemochonk-nano-95b-mxfp4-m5-ultra](https://recipes.c21r.com/recipe/nemochonk-nano-95b-mxfp4-m5-ultra/)
+- Recipe: [cantkow/nemochonk-nano-95b-mxfp4-m5-ultra](https://recipes.c21r.com/recipe/nemochonk-nano-95b-mxfp4-m5-ultra/)
 - Endpoint: `http://127.0.0.1:8888`
 - Recorded: `2026-12-18 02:59:09 UTC`
 - **Thinking Off** (`max_tokens=16384`): **10/10** (100.0%) | 175.3 tok/s | 5804 completion tokens | 33.1 s sum | 0 cut

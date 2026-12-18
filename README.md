@@ -234,6 +234,6 @@ With stabilized `recipe-harness` voxel budgets (`6c49255154`, `1,048,576` contex
 
 ## License
 
-- **Recipe scripts, configs, and documentation:** [MIT License](LICENSE) (Copyright 2026 BobClawblaw).
+- **Recipe scripts, configs, and documentation:** [MIT License](LICENSE) (Copyright 2026 Christian Antkow).
 - **Model weights (`mistralai/NemoChonk-Nano-95B-A7B-Preview`):** [Mistral 5 Ecosystem Open-Weight License](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview/blob/734979ee6f2e51b194a223139ce58b00f7a6dde2/LICENSE.md) (modified MIT; requires a separate commercial license for Model-as-a-Service businesses or entities exceeding USD 1 billion in aggregate annual revenue).
 - **TensorFold patches:** Published under the license of the upstream [TensorFold](https://github.com/ashhart/TensorFold) repository.
