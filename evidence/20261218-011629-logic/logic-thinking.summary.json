@@ -1,0 +1,35 @@
+{
+ "ok": true,
+ "summary": "logic (thinking on): 10/10 right; 0 errors, 0 cut at 50176 tok, 10/10 reasoned (avg 2460 chars), 0 leaks",
+ "metrics": {
+  "mode": "thinking on",
+  "right": 10,
+  "n": 10,
+  "pct": 100.0,
+  "missed": [],
+  "per_question": {
+   "river-capacity": true,
+   "syllogism": true,
+   "knights-knaves": true,
+   "scheduling-csp": true,
+   "bayes-base-rate": true,
+   "state-tracking": true,
+   "code-trace": true,
+   "adversarial-pigeonhole": true,
+   "modular-crt": true,
+   "dedup-invariant": true
+  },
+  "errors": 0,
+  "cut": 0,
+  "leaks": 0,
+  "reasoned": 10,
+  "max_tokens": 50176,
+  "avg_s": 4.32,
+  "avg_tokens": 753.7,
+  "avg_tps": 174.5,
+  "avg_reasoning_chars": 2460.5
+ },
+ "name": "logic-thinking",
+ "type": "logic",
+ "seconds": 43.2
+}

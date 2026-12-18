@@ -1,0 +1,57 @@
+{
+ "ok": true,
+ "summary": "4425 tokens 6624.3 tok/s (0.668 s), 34964 tokens 6685.3 tok/s (5.23 s), 131012 tokens 5553.5 tok/s (23.591 s), 262293 tokens 4418.3 tok/s (59.365 s), 524204 tokens 3089.6 tok/s (169.667 s), 1023766 tokens 1971.0 tok/s (519.426 s)",
+ "metrics": {
+  "4096": {
+   "status": 200,
+   "prompt_tokens": 4425,
+   "cached_tokens": 0,
+   "ttft": 0.668,
+   "tok_s": 6624.3,
+   "error": ""
+  },
+  "32768": {
+   "status": 200,
+   "prompt_tokens": 34964,
+   "cached_tokens": 0,
+   "ttft": 5.23,
+   "tok_s": 6685.3,
+   "error": ""
+  },
+  "122880": {
+   "status": 200,
+   "prompt_tokens": 131012,
+   "cached_tokens": 0,
+   "ttft": 23.591,
+   "tok_s": 5553.5,
+   "error": ""
+  },
+  "245760": {
+   "status": 200,
+   "prompt_tokens": 262293,
+   "cached_tokens": 0,
+   "ttft": 59.365,
+   "tok_s": 4418.3,
+   "error": ""
+  },
+  "491520": {
+   "status": 200,
+   "prompt_tokens": 524204,
+   "cached_tokens": 0,
+   "ttft": 169.667,
+   "tok_s": 3089.6,
+   "error": ""
+  },
+  "960000": {
+   "status": 200,
+   "prompt_tokens": 1023766,
+   "cached_tokens": 0,
+   "ttft": 519.426,
+   "tok_s": 1971.0,
+   "error": ""
+  }
+ },
+ "name": "prefill-off",
+ "type": "prefill",
+ "seconds": 778.7
+}

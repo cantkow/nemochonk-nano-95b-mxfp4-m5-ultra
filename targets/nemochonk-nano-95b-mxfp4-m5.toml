@@ -4,10 +4,10 @@
 # decoding with exact M=1..4 parity and deferred state rollback, Pixtral 30-layer ViT vision encoder with Metal 4 NAX
 # FlashAttention, xgrammar structured output and required/named tool calls, --no-thinking default, NAX
 # BF16/MXFP4/MQA/DSA + chunked WY GDP, 3-stream wide residuals) on one 256 GB Apple M5 Ultra (131,072 context,
-# 1 stream, ~66.3 GiB total Metal memory).
+# 1 stream, ~76.58 GiB total Metal memory at 1,048,576 context).
 # Recipe: https://recipes.c21r.com/recipe/nemochonk-nano-95b-mxfp4-m5-ultra/
 name = "nemochonk-nano-95b-mxfp4-m5"
-description = "Mistral 5 Nano Preview (NemoChonk-95B-A7B MXFP4/BF16 + Q8/Q4 decode, MTP-3 speculative decoding, Pixtral vision, xgrammar structured output, --no-thinking default, 131K context, 1 stream) on TensorFold native Metal 4 NAX (Apple M5 Ultra)"
+description = "Mistral 5 Nano Preview (NemoChonk-95B-A7B MXFP4/BF16 + Q8/Q4 decode, MTP-3 speculative decoding, Pixtral vision, xgrammar structured output, --no-thinking default, 1M native context, 1 stream) on TensorFold native Metal 4 NAX (Apple M5 Ultra)"
 url = "http://127.0.0.1:$port"
 model = "NemoChonk.2026.Nano.95BA7B.MXFP4-MiSTRAL"
 model_name = "Mistral 5 Nano Preview (NemoChonk-95B-A7B MXFP4)"
@@ -16,7 +16,7 @@ engine = "TensorFold native, Metal 4 NAX (mistral5 MXFP4/BF16, TF_M5_Q8=1, MTP-3
 source = "huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview"
 recipe = "https://recipes.c21r.com/recipe/nemochonk-nano-95b-mxfp4-m5-ultra/"
 cwd = "$harness_dir"
-context = 131072
+context = 1048576
 
 [vars]
 harness_dir = "CHANGE-ME: this checkout"

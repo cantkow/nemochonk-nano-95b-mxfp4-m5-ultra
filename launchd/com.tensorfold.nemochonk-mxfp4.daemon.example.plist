@@ -7,7 +7,7 @@
        sudo chmod 600 /Library/LaunchDaemons/com.tensorfold.nemochonk-mxfp4.plist
        sudo launchctl enable system/com.tensorfold.nemochonk-mxfp4
        sudo launchctl bootstrap system /Library/LaunchDaemons/com.tensorfold.nemochonk-mxfp4.plist
-     Total Metal residency is ~66.3 GiB at 131,072 context (fits 96 GB+ Apple Silicon Macs). -->
+     Total Metal residency is ~76.58 GiB at 1,048,576 context (~66.30 GiB at 131,072). -->
 <plist version="1.0">
 <dict>
   <key>Label</key><string>com.tensorfold.nemochonk-mxfp4</string>
@@ -27,7 +27,7 @@
     <string>--host</string><string>0.0.0.0</string>
     <string>--port</string><string>8888</string>
     <string>--parallel</string><string>1</string>
-    <string>--context</string><string>131072</string>
+    <string>--context</string><string>1048576</string>
     <string>--max-tokens</string><string>32768</string>
     <string>--temperature</string><string>1.0</string>
     <string>--top-p</string><string>1.0</string>

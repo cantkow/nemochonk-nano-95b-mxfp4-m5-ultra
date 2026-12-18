@@ -1,6 +1,6 @@
 # Recipe defaults for Mistral 5 Nano Preview (NemoChonk-Nano-95B-A7B-Preview, MXFP4/BF16)
 # with MTP-3 speculative decoding and 30-layer Pixtral vision on Apple M5 Ultra
-# (TensorFold native Metal 4 NAX, 131,072 context, ~66.30 GiB total Metal residency).
+# (TensorFold native Metal 4 NAX, 1,048,576 context, ~76.58 GiB total Metal residency).
 
 [model]
 base_model = "mistralai/NemoChonk-Nano-95B-A7B-Preview"
@@ -25,7 +25,7 @@ upstream_repo = "https://github.com/ashhart/TensorFold.git"
 upstream_base_sha = "c44436b7a5c0c5775b97288384bca9780fcfc7b1"
 tensorfold_branch = "feat/nemochonk-metal"
 tensorfold_sha = "c6937527ce097c9889002a49d41ee63b0017b6ea"
-measured_commit_note = "Qualification run 20261218-000030-logic ran on 92543f85dc; c6937527ce only scrubs a hardcoded fallback path in zig/tests/mistral5_smoke.zig, leaving the tensorfold-native binary byte-identical."
+measured_commit_note = "1M qualification runs 20261218-011629-logic and 20261218-012002-prefill-1m (plus voxel runs) report engine_commit c6937527ce directly. Earlier 131K run 20261218-000030-logic ran on 92543f85dc (identical tensorfold-native binary; c6937527ce only scrubbed a fallback path in zig/tests/mistral5_smoke.zig)."
 minimum_zig_version = "0.17.0"
 build_cmd = "zig build native -Doptimize=ReleaseFast"
 binary_sha256 = "ae9711a9b3b24958bb9aac724152580facd68a661b6cce1ba5a64ededfc5a361"
@@ -36,15 +36,16 @@ pr_commits = 4
 [hardware]
 tested_on = "1x Apple M5 Ultra (256 GB unified memory), macOS 27.2.1 (Metal 4 NAX)"
 minimum_memory_gb = 96
-measured_metal_gib = 66.30
-load_time_s = 9.4
+measured_metal_gib = 76.58
+measured_metal_131k_gib = 66.30
+load_time_s = 33.5
 
 [local]
 host = "0.0.0.0"
 port = 8888
 
 [serve]
-context = 131072
+context = 1048576
 max_tokens = 32768
 keep_warm = 86400
 parallel = 1
@@ -61,7 +62,8 @@ TF_M5_Q8 = "1"
 TENSORFOLD_NO_UPDATE_CHECK = "1"
 
 [links]
-dossier = "https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-000030-logic/"
+dossier = "https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-011629-logic/"
+prefill_1m_dossier = "https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-012002-prefill-1m/"
 logic = "https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/"
 recipe_page = "https://recipes.c21r.com/recipe/nemochonk-nano-95b-mxfp4-m5-ultra/"
 pr_page = "https://recipes.c21r.com/recipe/nemochonk-nano-95b-mxfp4-m5-ultra/pr/"

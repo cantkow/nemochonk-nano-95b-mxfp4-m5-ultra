@@ -1,0 +1,10 @@
+{
+ "ok": null,
+ "summary": "mac: System-wide memory free percentage: 65%\ntotal = 10240.00M  u",
+ "metrics": {
+  "mac": null
+ },
+ "name": "memory-busy",
+ "type": "memory",
+ "seconds": 0.0
+}

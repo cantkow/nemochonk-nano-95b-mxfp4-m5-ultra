@@ -1,0 +1,50 @@
+{
+ "4096": {
+  "status": 200,
+  "prompt_tokens": 4425,
+  "cached_tokens": 0,
+  "ttft": 0.668,
+  "tok_s": 6624.3,
+  "error": ""
+ },
+ "32768": {
+  "status": 200,
+  "prompt_tokens": 34964,
+  "cached_tokens": 0,
+  "ttft": 5.23,
+  "tok_s": 6685.3,
+  "error": ""
+ },
+ "122880": {
+  "status": 200,
+  "prompt_tokens": 131012,
+  "cached_tokens": 0,
+  "ttft": 23.591,
+  "tok_s": 5553.5,
+  "error": ""
+ },
+ "245760": {
+  "status": 200,
+  "prompt_tokens": 262293,
+  "cached_tokens": 0,
+  "ttft": 59.365,
+  "tok_s": 4418.3,
+  "error": ""
+ },
+ "491520": {
+  "status": 200,
+  "prompt_tokens": 524204,
+  "cached_tokens": 0,
+  "ttft": 169.667,
+  "tok_s": 3089.6,
+  "error": ""
+ },
+ "960000": {
+  "status": 200,
+  "prompt_tokens": 1023766,
+  "cached_tokens": 0,
+  "ttft": 519.426,
+  "tok_s": 1971.0,
+  "error": ""
+ }
+}

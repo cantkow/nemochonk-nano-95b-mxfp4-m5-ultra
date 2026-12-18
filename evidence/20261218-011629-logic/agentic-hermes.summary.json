@@ -1,0 +1,25 @@
+{
+ "ok": true,
+ "summary": "right; 6 replies, 4/4 trail modules read, 0 repeat reads, longest identical run 1, peak prompt 21408 tokens; turn1 11754 tok @ 6288.9 tok/s (1.869s), warm cache 0.0% (avg ttft 2.68s), 18.1 s",
+ "metrics": {
+  "right": true,
+  "why": null,
+  "replies": 6,
+  "hops": 4,
+  "trail_read": 4,
+  "repeat_reads": 0,
+  "longest_identical": 1,
+  "nudges": 0,
+  "peak_prompt_tokens": 21408,
+  "turn1_prompt_tokens": 11754,
+  "turn1_ttft": 1.869,
+  "turn1_prefill_tps": 6288.9,
+  "warm_cache_pct": 0.0,
+  "warm_ttft_avg": 2.68,
+  "completion_tokens": 657,
+  "seconds": 18.1
+ },
+ "name": "agentic-hermes",
+ "type": "agentic",
+ "seconds": 18.1
+}

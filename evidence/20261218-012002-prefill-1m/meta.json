@@ -1,0 +1,51 @@
+{
+ "target": "nemochonk-nano-95b-mxfp4-m5",
+ "plan": "prefill-1m",
+ "url": "http://127.0.0.1:8888",
+ "model": "NemoChonk.2026.Nano.95BA7B.MXFP4-MiSTRAL",
+ "started": "20261218-012002",
+ "started_utc": "2026-12-18T01:20:02Z",
+ "status": "done",
+ "checks": [
+  {
+   "name": "memory-idle",
+   "type": "memory",
+   "ok": null,
+   "summary": "mac: System-wide memory free percentage: 65%\ntotal = 10240.00M  u",
+   "seconds": 0.0
+  },
+  {
+   "name": "prefill-off",
+   "type": "prefill",
+   "ok": true,
+   "summary": "4425 tokens 6624.3 tok/s (0.668 s), 34964 tokens 6685.3 tok/s (5.23 s), 131012 tokens 5553.5 tok/s (23.591 s), 262293 tokens 4418.3 tok/s (59.365 s), 524204 tokens 3089.6 tok/s (169.667 s), 1023766 tokens 1971.0 tok/s (519.426 s)",
+   "seconds": 778.7
+  },
+  {
+   "name": "memory-busy",
+   "type": "memory",
+   "ok": null,
+   "summary": "mac: System-wide memory free percentage: 65%\ntotal = 10240.00M  u",
+   "seconds": 0.0
+  }
+ ],
+ "identity": {
+  "engine_commit": {
+   "value": "c6937527ce",
+   "exit": 0
+  },
+  "binary_sha256": {
+   "value": "ae9711a9b3b24958bb9aac724152580facd68a661b6cce1ba5a64ededfc5a361",
+   "exit": 0
+  },
+  "served_model": {
+   "value": "{\"object\": \"list\", \"data\": [{\"id\": \"NemoChonk.2026.Nano.95BA7B.MXFP4-MiSTRAL\", \"object\": \"model\", \"created\": 1797556802, \"owned_by\": \"tensorfold\", \"capabilities\": {\"text_generation\": true, \"context_fitted\": false, \"call_gates\": false, \"loop_guard\": false, \"thinking_budget\": false, \"reasoning\": true, \"reasoning_optional\": true, \"answer_limit\": false, \"structures\": true, \"logprobs\": false, \"penalties\": false, \"repetition_penalty\": false, \"prompt_logprobs\": false, \"prompt_cache\": false, \"cache_salt\": false, \"confidential_keep\": false, \"warm_turns\": false, \"plain_only\": false, \"decides\": false, \"pictures\": false, \"video\": false, \"greedy_only\": false, \"slide_conversations\": false, \"folded_memory\": false, \"pocket_usage\": false, \"vision\": true, \"speech\": false, \"embeddings\": false, \"readouts\": false, \"rerank\": false, \"thinking_switch\": true, \"thinking_applicable\": true, \"limits\": {\"max_images_per_request\": 4, \"max_videos_per_request\": null, \"context_window\": 1048576, \"max_output_tokens\": 1048575, \"default_output_tokens\": 32768, \"tools\": true, \"tool_choice_required\": true}}, \"context_length\": 1048576, \"max_model_len\": 1048576, \"reasoning\": {\"default_enabled\": false, \"supported_efforts\": [\"max\", \"high\", \"low\", \"none\"]}, \"input_types\": [\"text\", \"image\"]}, {\"id\": \"Mistral-5-Nano-NemoChonk\", \"object\": \"model\", \"created\": 1797556802, \"owned_by\": \"tensorfold\", \"capabilities\": {\"text_generation\": true, \"context_fitted\": false, \"call_gates\": false, \"loop_guard\": false, \"thinking_budget\": false, \"reasoning\": true, \"reasoning_optional\": true, \"answer_limit\": false, \"structures\": true, \"logprobs\": false, \"penalties\": false, \"repetition_penalty\": false, \"prompt_logprobs\": false, \"prompt_cache\": false, \"cache_salt\": false, \"confidential_keep\": false, \"warm_turns\": false, \"plain_only\": false, \"decides\": false, \"pictures\": false, \"video\": false, \"greedy_only\": false, \"slide_conversations\": false, \"folded_memory\": false, \"pocket_usage\": false, \"vision\": true, \"speech\": false, \"embeddings\": false, \"readouts\": false, \"rerank\": false, \"thinking_switch\": true, \"thinking_applicable\": true, \"limits\": {\"max_images_per_request\": 4, \"max_videos_per_request\": null, \"context_window\": 1048576, \"max_output_tokens\": 1048575, \"default_output_tokens\": 32768, \"tools\": true, \"tool_choice_required\": true}}, \"context_length\": 1048576, \"max_model_len\": 1048576, \"reasoning\": {\"default_enabled\": false, \"supported_efforts\": [\"max\", \"high\", \"low\", \"none\"]}, \"input_types\": [\"text\", \"image\"]}]}",
+   "exit": 0
+  },
+  "chip": {
+   "value": "Apple M5 Ultra\n274877906944",
+   "exit": 0
+  }
+ },
+ "finished": "20261218-013301"
+}
