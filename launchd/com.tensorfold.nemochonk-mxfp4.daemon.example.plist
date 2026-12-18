@@ -28,6 +28,7 @@
     <string>--port</string><string>8888</string>
     <string>--parallel</string><string>1</string>
     <string>--context</string><string>1048576</string>
+    <string>--prompt-cache-gib</string><string>16</string>
     <string>--max-tokens</string><string>32768</string>
     <string>--temperature</string><string>1.0</string>
     <string>--top-p</string><string>1.0</string>

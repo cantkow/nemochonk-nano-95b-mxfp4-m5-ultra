@@ -1,7 +1,7 @@
 From 8630deaf78cc842441d0f3fdcfcc3d862a7c42f3 Mon Sep 17 00:00:00 2001
 From: BobClawblaw <288991054+BobClawblaw@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 16:17:11 -0600
-Subject: [PATCH 2/4] mistral5: optimize Metal 4 NAX prefill and concurrent/Q8
+Subject: [PATCH 2/5] mistral5: optimize Metal 4 NAX prefill and concurrent/Q8
  decode
 
 ---

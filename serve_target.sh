@@ -10,6 +10,7 @@ NAME="${NAME:-NemoChonk.2026.Nano.95BA7B.MXFP4-MiSTRAL}"
 ALIAS="${ALIAS:-Mistral-5-Nano-NemoChonk}"
 BIND_HOST="${BIND_HOST:-0.0.0.0}"
 CONTEXT="${CONTEXT:-1048576}"
+PROMPT_CACHE_GIB="${PROMPT_CACHE_GIB:-16}"
 MAX_TOKENS="${MAX_TOKENS:-32768}"
 KEEP_WARM="${KEEP_WARM:-86400}"
 PARALLEL="${PARALLEL:-1}"
@@ -39,6 +40,9 @@ build_args() {
     --dashboard
     --no-update-check
   )
+  if [ -n "$PROMPT_CACHE_GIB" ]; then
+    SERVE_ARGS+=(--prompt-cache-gib "$PROMPT_CACHE_GIB")
+  fi
   if [ -n "$ALIAS" ]; then
     SERVE_ARGS+=(--alias "$ALIAS")
   fi

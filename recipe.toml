@@ -1,6 +1,6 @@
 # Recipe defaults for Mistral 5 Nano Preview (NemoChonk-Nano-95B-A7B-Preview, MXFP4/BF16)
 # with MTP-3 speculative decoding and 30-layer Pixtral vision on Apple M5 Ultra
-# (TensorFold native Metal 4 NAX, 1,048,576 context, ~76.58 GiB total Metal residency).
+# (TensorFold native Metal 4 NAX, 1,048,576 context, ~76.58 GiB base Metal residency + 16 GiB prompt cache).
 
 [model]
 base_model = "mistralai/NemoChonk-Nano-95B-A7B-Preview"
@@ -24,14 +24,14 @@ tensorfold_repo = "https://recipes.c21r.com/git/TensorFold.git"
 upstream_repo = "https://github.com/ashhart/TensorFold.git"
 upstream_base_sha = "c44436b7a5c0c5775b97288384bca9780fcfc7b1"
 tensorfold_branch = "feat/nemochonk-metal"
-tensorfold_sha = "c6937527ce097c9889002a49d41ee63b0017b6ea"
-measured_commit_note = "1M qualification runs 20261218-011629-logic and 20261218-012002-prefill-1m (plus voxel runs) report engine_commit c6937527ce directly. Earlier 131K run 20261218-000030-logic ran on 92543f85dc (identical tensorfold-native binary; c6937527ce only scrubbed a fallback path in zig/tests/mistral5_smoke.zig)."
+tensorfold_sha = "6c492551546451224d8584677d7cd554c162f884"
+measured_commit_note = "Latest 1M qualification run 20261218-025800-logic (with prompt caching and thinking_budget) reports engine_commit 6c49255154 directly. Earlier 1M runs 20261218-011629-logic and 20261218-012002-prefill-1m (plus voxel runs) ran on c6937527ce; 131K run 20261218-000030-logic ran on 92543f85dc (identical binary to c6937527ce)."
 minimum_zig_version = "0.17.0"
 build_cmd = "zig build native -Doptimize=ReleaseFast"
-binary_sha256 = "ae9711a9b3b24958bb9aac724152580facd68a661b6cce1ba5a64ededfc5a361"
+binary_sha256 = "c7a27048844a420fdad0ad9349d17afac00f75c4d7866b68f2ca77e1fdb84b26"
 pr_diff = "patches/feat-nemochonk-metal.diff"
 pr_source_dir = "source/"
-pr_commits = 4
+pr_commits = 5
 
 [hardware]
 tested_on = "1x Apple M5 Ultra (256 GB unified memory), macOS 27.2.1 (Metal 4 NAX)"
@@ -46,10 +46,14 @@ port = 8888
 
 [serve]
 context = 1048576
+prompt_cache_gib = 16
 max_tokens = 32768
 keep_warm = 86400
 parallel = 1
 thinking_default = false
+thinking_budget = true
+prompt_cache = true
+warm_turns = true
 temperature = 1.0
 top_p = 1.0
 min_p = 0.005
@@ -62,7 +66,7 @@ TF_M5_Q8 = "1"
 TENSORFOLD_NO_UPDATE_CHECK = "1"
 
 [links]
-dossier = "https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-011629-logic/"
+dossier = "https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-025800-logic/"
 prefill_1m_dossier = "https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-012002-prefill-1m/"
 logic = "https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/"
 recipe_page = "https://recipes.c21r.com/recipe/nemochonk-nano-95b-mxfp4-m5-ultra/"

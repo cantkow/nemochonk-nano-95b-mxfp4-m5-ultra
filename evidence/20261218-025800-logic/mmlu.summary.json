@@ -1,0 +1,30 @@
+{
+ "ok": null,
+ "summary": "mmlu (thinking off): 33/57 (57.9%, 57 subj x 1); 0 errors, 1 cut, 115.5 tok/s (23s)",
+ "metrics": {
+  "bench": "mmlu",
+  "mode": "thinking off",
+  "thinking": false,
+  "passed": 33,
+  "cases": 57,
+  "pct": 57.9,
+  "per_subject": 1,
+  "subjects": 57,
+  "seed": 2026,
+  "errors": 0,
+  "cut": 1,
+  "max_tokens": 1024,
+  "elapsed_s": 23.2,
+  "avg_s": 0.41,
+  "avg_tokens": 46.9,
+  "avg_tps": 115.5,
+  "weakest": [
+   "abstract_algebra 0/1",
+   "clinical_knowledge 0/1",
+   "college_physics 0/1"
+  ]
+ },
+ "name": "mmlu",
+ "type": "mmlu",
+ "seconds": 23.2
+}

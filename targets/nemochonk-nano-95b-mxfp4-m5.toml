@@ -3,11 +3,10 @@
 # NAX prefill) served on TensorFold native Metal 4 (mistral5 family, Tekken v15 tokenizer/renderer, MTP-3 speculative
 # decoding with exact M=1..4 parity and deferred state rollback, Pixtral 30-layer ViT vision encoder with Metal 4 NAX
 # FlashAttention, xgrammar structured output and required/named tool calls, --no-thinking default, NAX
-# BF16/MXFP4/MQA/DSA + chunked WY GDP, 3-stream wide residuals) on one 256 GB Apple M5 Ultra (131,072 context,
-# 1 stream, ~76.58 GiB total Metal memory at 1,048,576 context).
-# Recipe: https://recipes.c21r.com/recipe/nemochonk-nano-95b-mxfp4-m5-ultra/
+# BF16/MXFP4/MQA/DSA + chunked WY GDP, 3-stream wide residuals, prompt caching with warm turns, and optional-reasoning
+# thinking_budget) on one 256 GB Apple M5 Ultra (1,048,576 context, 1 stream, ~76.58 GiB base Metal memory + 16 GiB cache).
 name = "nemochonk-nano-95b-mxfp4-m5"
-description = "Mistral 5 Nano Preview (NemoChonk-95B-A7B MXFP4/BF16 + Q8/Q4 decode, MTP-3 speculative decoding, Pixtral vision, xgrammar structured output, --no-thinking default, 1M native context, 1 stream) on TensorFold native Metal 4 NAX (Apple M5 Ultra)"
+description = "Mistral 5 Nano Preview (NemoChonk-95B-A7B MXFP4/BF16 + Q8/Q4 decode, MTP-3 speculative decoding, Pixtral vision, xgrammar structured output, prompt caching, thinking_budget, --no-thinking default, 1M native context, 1 stream) on TensorFold native Metal 4 NAX (Apple M5 Ultra)"
 url = "http://127.0.0.1:$port"
 model = "NemoChonk.2026.Nano.95BA7B.MXFP4-MiSTRAL"
 model_name = "Mistral 5 Nano Preview (NemoChonk-95B-A7B MXFP4)"
@@ -21,7 +20,7 @@ context = 1048576
 [vars]
 harness_dir = "CHANGE-ME: this checkout"
 engine_dir = "CHANGE-ME: TensorFold worktree holding tensorfold-native"
-engine_sha = "c6937527ce097c9889002a49d41ee63b0017b6ea"
+engine_sha = "6c492551546451224d8584677d7cd554c162f884"
 engine_repo = "https://recipes.c21r.com/git/TensorFold.git"
 server_log = "CHANGE-ME: server log file path"
 port = "8888"
@@ -69,4 +68,4 @@ vision_urls = false
 capacity = false
 max_concurrency = 1
 thinking = true
-prompt_cache = false
+prompt_cache = true
