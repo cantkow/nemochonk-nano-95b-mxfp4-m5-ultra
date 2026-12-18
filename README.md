@@ -205,20 +205,23 @@ Live interactive results (side-by-side Before/After replies and full Chain of Th
 | structured | 18/18 obey, drafted == plain 12/12; a bad regex -> 400 |
 | tools | 3/5 tool cases right; failed named (calls ['book_flight', 'book_flight']); named/stream (calls ['book_flight', 'book_flight']) |
 
-### 3D voxel diorama benchmarks (opt-in, `c6937527ce`)
+### 3D voxel diorama benchmarks (opt-in, `6c49255154` @ 1M vs `c6937527ce` @ 131K)
 
-Live gallery & dossiers: [Voxel Modality Gallery](https://recipes.c21r.com/modalities/voxel/) | [Terraced Aqueduct Run (`20261218-004619-voxel`)](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-004619-voxel/) | [Sunken Coral Metro Run (`20261218-005933-voxel-coral`)](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-005933-voxel-coral/)
+Live gallery & dossiers: [Voxel Modality Gallery](https://recipes.c21r.com/modalities/voxel/) | [Sunken Coral Metro Interactive 3D](https://recipes.c21r.com/voxel/nemochonk-nano-95b-mxfp4-m5/sunken-coral-metro.scene.html) | [Turntable](https://recipes.c21r.com/voxel/nemochonk-nano-95b-mxfp4-m5/sunken-coral-metro.turntable.png) | [Coral Run (`20261218-031827-voxel-coral-high`)](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-031827-voxel-coral-high/) | [Aqueduct Run (`20261218-030919-voxel-high`)](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-030919-voxel-high/)
 
-Both scenes were run unmodified with `recipe-harness` (`--plan voxel` and `--plan voxel-coral`, `mode=both`, `direct_max_tokens=32768`, `thinking_budget=24576`, `thinking_max_tokens=65536`, `seed=42`). All four runs are recorded raw (`0/2` FAIL on each scene; `0` dup/coplanar/z-fight in the overview summary reflects no rendered scene):
+![The Sunken Coral Metro Station (NemoChonk-95B-A7B, thinking high, 49K budget)](https://recipes.c21r.com/voxel/nemochonk-nano-95b-mxfp4-m5/sunken-coral-metro.hero.png)
 
-| Scene | Mode | Status | Tokens | Reasoning chars | Finish | Decode tok/s | MTP-3 Accept |
-|---|---|---|---:|---:|---|---:|---:|
-| `terraced-aqueduct-glasshouse` | `direct` | **FAIL** | 32,768 | 103,862 | `length` (no HTML) | 137.1 | 68.0% |
-| `terraced-aqueduct-glasshouse` | `thinking` | **FAIL** | 65,536 | 214,182 | `length` (no HTML) | 118.3 | 61.2% |
-| `sunken-coral-metro` | `direct` | **FAIL** | 32,768 | 102,763 | `length` (no HTML) | 137.3 | 67.2% |
-| `sunken-coral-metro` | `thinking` | **FAIL** | 65,536 | 220,490 | `length` (no HTML) | 118.0 | 60.7% |
+With `thinking_budget` enabled (`6c49255154`, `1,048,576` context window, `mode=thinking`, `reasoning_effort=high`, `thinking_budget=49152`, `thinking_max_tokens=131072`, `seed=42`), both scenes closed `[THINK]` cleanly at `49,152` tokens and emitted complete HTML/Three.js scenes (`finish=stop`, `6/6` themes each), with `sunken-coral-metro` rendering all 8 turntable angles (`6,679` voxel instances, `80,148` triangles, `38` procedural canvas textures, `0 px` max visible z-fighting, `51.5` orbit delta) and missing the strict `0`-duplicate gate by a single overlapping voxel cell (`-1,4,11`, `1` coplanar pair):
 
-*Why all 4 runs hit `finish=length` (on `c6937527ce`, prior to `6c49255154`):* Mistral 5 Nano Preview is a reasoning model whose documented effort tiers are `low`, `high`, and `max`. Every generation stayed coherent through the full token cap (no repetition loop or garbage, actively checking voxel AABBs and camera math), but remained inside `[THINK]` without emitting `[/THINK]` or HTML because (1) `"reasoning_effort": "none"` is a soft template hint that the model still overrides on long, multi-constraint prompts, and (2) `c6937527ce` advertised `thinking_budget = false`, so the `24,576`-token thinking budget in `plans/voxel*.toml` was not enforced. `thinking_budget` is now enabled in `6c49255154` (these opt-in voxel scenes have not been re-run yet).
+| Scene | Mode / Config | Status | Themes | Tokens (HTML) | Reasoning chars | Finish | Dup / Cop / Z-Fight | Decode tok/s | MTP-3 Accept |
+|---|---|---|---:|---:|---:|---|---|---:|---:|
+| `sunken-coral-metro` | `thinking` (`high`, `49K` budget, `1M` ctx) | **FAIL** (1 dup) | `6/6` | 60,962 (`11,810`) | 158,236 | `stop` | `1 / 1 / 0 px` | 123.7 | 64.2% |
+| `terraced-aqueduct-glasshouse` | `thinking` (`high`, `49K` budget, `1M` ctx) | **FAIL** (runtime err) | `6/6` | 61,347 (`12,195`) | 164,169 | `stop` | err (`setVoxel` threw) | 119.4 | 61.4% |
+
+- **`terraced-aqueduct-glasshouse` (`20261218-030919-voxel-high`):** Completed the full dusk diorama HTML, but the model's own strict `setVoxel` helper threw `Error: Duplicate voxel rejected: -14,7,14` inside `addCitrus` (line 618), aborting before `window.__VOXEL_HARNESS` registered.
+- **`sunken-coral-metro` (`20261218-031827-voxel-coral-high`):** Zero console errors, zero page exceptions, `0 px` visible z-fighting across all 8 angles (`156` unique colors), and `1` duplicate cell (`-1,4,11`) / `1` same-normal coplanar pair (`dist=0.00201`, `area=0.03`) out of `40,074` audited faces.
+
+*Prior baseline runs on `c6937527ce` (`131,072` context, before `thinking_budget` support):* [Terraced Aqueduct (`20261218-004619-voxel`)](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-004619-voxel/) and [Sunken Coral Metro (`20261218-005933-voxel-coral`)](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-005933-voxel-coral/) both hit `finish=length` at `32,768` (`direct`) and `65,536` (`thinking`) tokens (`0/2` FAIL, no HTML) because `c6937527ce` advertised `thinking_budget = false` and left the model reasoning inside `[THINK]` until `max_tokens` (neither exhausted the `131,072` context window).
 
 ## Known Caveats
 
