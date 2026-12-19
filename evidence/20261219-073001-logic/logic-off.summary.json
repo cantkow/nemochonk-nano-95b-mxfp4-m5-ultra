@@ -1,0 +1,35 @@
+{
+ "ok": true,
+ "summary": "logic (thinking off): 10/10 right; 0 errors, 0 cut at 16384 tok",
+ "metrics": {
+  "mode": "thinking off",
+  "right": 10,
+  "n": 10,
+  "pct": 100.0,
+  "missed": [],
+  "per_question": {
+   "river-capacity": true,
+   "syllogism": true,
+   "knights-knaves": true,
+   "scheduling-csp": true,
+   "bayes-base-rate": true,
+   "state-tracking": true,
+   "code-trace": true,
+   "adversarial-pigeonhole": true,
+   "modular-crt": true,
+   "dedup-invariant": true
+  },
+  "errors": 0,
+  "cut": 0,
+  "leaks": 0,
+  "reasoned": 8,
+  "max_tokens": 16384,
+  "avg_s": 3.73,
+  "avg_tokens": 748.4,
+  "avg_tps": 200.4,
+  "avg_reasoning_chars": 2174.9
+ },
+ "name": "logic-off",
+ "type": "logic",
+ "seconds": 37.4
+}

@@ -1,7 +1,7 @@
 From 62ef61e29145fd2a2ca3e4b362143583acf33606 Mon Sep 17 00:00:00 2001
-From: Christian Antkow <368362952+cantkow@users.noreply.github.com>
+From: BobClawblaw <288991054+BobClawblaw@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 16:57:53 -0600
-Subject: [PATCH 3/5] Enable xgrammar structured output and Mistral v15 tool
+Subject: [PATCH 3/8] Enable xgrammar structured output and Mistral v15 tool
  grammar
 
 - Add optional Text.grammar_tokenizer_json hook and synthesize a GPT-2 ByteLevel HF tokenizer.json from Tekken v15 (freed after Compiler.open), keeping only </s>, [TOOL_CALLS], and [ARGS] from special tokens so other specials stay masked.
@@ -270,3 +270,6 @@ index 8a368a401d..3ba3c243e5 100644
  }
  
  test "MiniMax-M3's grammar: one call block, invokes in minimax_m3_xml, more of them only with parallel calls" {
+-- 
+2.54.0 (Apple Git-157)
+

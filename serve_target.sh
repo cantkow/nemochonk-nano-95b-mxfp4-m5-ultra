@@ -54,9 +54,20 @@ build_args() {
   fi
 
   ENV_ARGS=(
-    "TF_M5_Q8=${TF_M5_Q8:-1}"
+    "TF_M5_Q4=${TF_M5_Q4:-1}"
+    "TF_M5_DRAFT_VOCAB=${TF_M5_DRAFT_VOCAB:-65536}"
+    "TF_METAL4_SPIN_US=${TF_METAL4_SPIN_US:-2000}"
+    "TF_ADAPTIVE_DEPTH=${TF_ADAPTIVE_DEPTH:-1}"
+    "TF_INDEXED_SUFFIX=${TF_INDEXED_SUFFIX:-1}"
+    "TF_SUFFIX_VOTE=${TF_SUFFIX_VOTE:-1}"
     "TENSORFOLD_NO_UPDATE_CHECK=1"
   )
+  if [ -n "${TF_M5_Q8:-}" ]; then
+    ENV_ARGS+=("TF_M5_Q8=$TF_M5_Q8")
+  fi
+  if [ -n "${TF_M5_IK_Q8:-}" ]; then
+    ENV_ARGS+=("TF_M5_IK_Q8=$TF_M5_IK_Q8")
+  fi
   if [ -n "${TENSORFOLD_API_KEY:-}" ]; then
     ENV_ARGS+=("TENSORFOLD_API_KEY=$TENSORFOLD_API_KEY")
   fi

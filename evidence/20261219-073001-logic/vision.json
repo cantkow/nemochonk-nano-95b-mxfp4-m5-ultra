@@ -1,0 +1,111 @@
+[
+ {
+  "id": "color-shape",
+  "category": "Color and shape recognition",
+  "images": [
+   "color-shape.png"
+  ],
+  "want": "red circle",
+  "got": "red circle",
+  "ok": true,
+  "status": 200,
+  "finish": "stop",
+  "s": 0.177,
+  "prompt_tokens": 154,
+  "tokens": 18,
+  "tps": 101.7,
+  "text": "The image shows a solid red circle centered on a white background. Answer: red circle",
+  "error": null
+ },
+ {
+  "id": "ocr-code",
+  "category": "Verbatim alphanumeric OCR",
+  "images": [
+   "ocr-code.png"
+  ],
+  "want": "CODE-4829",
+  "got": "CODE-4829",
+  "ok": true,
+  "status": 200,
+  "finish": "stop",
+  "s": 0.154,
+  "prompt_tokens": 168,
+  "tokens": 11,
+  "tps": 71.4,
+  "text": "CODE-4829Answer: CODE-4829",
+  "error": null
+ },
+ {
+  "id": "object-count",
+  "category": "Visual object counting",
+  "images": [
+   "object-count.png"
+  ],
+  "want": 5,
+  "got": 5,
+  "ok": true,
+  "status": 200,
+  "finish": "stop",
+  "s": 0.527,
+  "prompt_tokens": 223,
+  "tokens": 113,
+  "tps": 214.4,
+  "text": "{\"point_2d\": [190, 266], \"label\": \"green square\"}\n{\"point_2d\": [500, 266], \"label\": \"green square\"}\n{\"point_2d\": [819, 266], \"label\": \"green square\"}\n{\"point_2d\": [350, 710], \"label\": \"green square\"}\n{\"point_2d\": [660, 710], \"label\": \"green square\"}\nI count five green squares arranged in two rows across the image. Answer: 5",
+  "error": null
+ },
+ {
+  "id": "spatial-layout",
+  "category": "Spatial localization (left vs right)",
+  "images": [
+   "spatial-layout.png"
+  ],
+  "want": "triangle",
+  "got": "triangle",
+  "ok": true,
+  "status": 200,
+  "finish": "stop",
+  "s": 0.191,
+  "prompt_tokens": 216,
+  "tokens": 18,
+  "tps": 94.2,
+  "text": "The shape on the left side of the vertical line is a triangle. Answer: triangle",
+  "error": null
+ },
+ {
+  "id": "multi-image-compare",
+  "category": "Multi-image OCR + arithmetic",
+  "images": [
+   "multi-a.png",
+   "multi-b.png"
+  ],
+  "want": 164,
+  "got": 164,
+  "ok": true,
+  "status": 200,
+  "finish": "stop",
+  "s": 0.405,
+  "prompt_tokens": 259,
+  "tokens": 62,
+  "tps": 153.1,
+  "text": "Answer: 164",
+  "error": null
+ },
+ {
+  "id": "chart-bar-max",
+  "category": "Chart / bar height comparison",
+  "images": [
+   "chart-bar-max.png"
+  ],
+  "want": "B",
+  "got": "B",
+  "ok": true,
+  "status": 200,
+  "finish": "stop",
+  "s": 0.206,
+  "prompt_tokens": 249,
+  "tokens": 14,
+  "tps": 68.0,
+  "text": "B is the tallest bar in the chart. Answer: B",
+  "error": null
+ }
+]

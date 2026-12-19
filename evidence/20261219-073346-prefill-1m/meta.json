@@ -1,0 +1,51 @@
+{
+ "target": "nemochonk-nano-95b-mxfp4-m5",
+ "plan": "prefill-1m",
+ "url": "http://127.0.0.1:8888",
+ "model": "NemoChonk.2026.Nano.95BA7B.MXFP4-MiSTRAL",
+ "started": "20261219-073346",
+ "started_utc": "2026-12-19T07:33:46Z",
+ "status": "done",
+ "checks": [
+  {
+   "name": "memory-idle",
+   "type": "memory",
+   "ok": null,
+   "summary": "mac: System-wide memory free percentage: 61%\ntotal = 1024.00M  us",
+   "seconds": 0.0
+  },
+  {
+   "name": "prefill-off",
+   "type": "prefill",
+   "ok": true,
+   "summary": "4394 tokens 6739.3 tok/s (0.652 s), 35026 tokens 6873.2 tok/s (5.096 s), 131068 tokens 6283.5 tok/s (20.859 s), 262175 tokens 5455.8 tok/s (48.054 s), 524369 tokens 4174.5 tok/s (125.611 s), 1023681 tokens 2913.9 tok/s (351.306 s)",
+   "seconds": 552.1
+  },
+  {
+   "name": "memory-busy",
+   "type": "memory",
+   "ok": null,
+   "summary": "mac: System-wide memory free percentage: 61%\ntotal = 1024.00M  us",
+   "seconds": 0.0
+  }
+ ],
+ "identity": {
+  "engine_commit": {
+   "value": "425299932d",
+   "exit": 0
+  },
+  "binary_sha256": {
+   "value": "32a9ac7ef483b8585034f9642bba37c06bee4ef6aba09c24a0c4c5fe6388c206",
+   "exit": 0
+  },
+  "served_model": {
+   "value": "{\"object\": \"list\", \"data\": [{\"id\": \"NemoChonk.2026.Nano.95BA7B.MXFP4-MiSTRAL\", \"object\": \"model\", \"created\": 1797665626, \"owned_by\": \"tensorfold\", \"capabilities\": {\"text_generation\": true, \"context_fitted\": false, \"call_gates\": false, \"loop_guard\": false, \"thinking_budget\": true, \"reasoning\": true, \"reasoning_optional\": true, \"answer_limit\": false, \"structures\": true, \"logprobs\": false, \"penalties\": false, \"repetition_penalty\": false, \"prompt_logprobs\": false, \"prompt_cache\": true, \"cache_salt\": true, \"confidential_keep\": false, \"warm_turns\": true, \"plain_only\": false, \"decides\": false, \"pictures\": false, \"video\": false, \"greedy_only\": false, \"slide_conversations\": false, \"folded_memory\": false, \"pocket_usage\": false, \"vision\": true, \"speech\": false, \"embeddings\": false, \"readouts\": false, \"rerank\": false, \"thinking_switch\": true, \"thinking_applicable\": true, \"limits\": {\"max_images_per_request\": 4, \"max_videos_per_request\": null, \"context_window\": 1048576, \"max_output_tokens\": 1048575, \"default_output_tokens\": 32768, \"tools\": true, \"tool_choice_required\": true}}, \"context_length\": 1048576, \"max_model_len\": 1048576, \"reasoning\": {\"default_enabled\": false, \"supported_efforts\": [\"max\", \"high\", \"low\", \"none\"]}, \"input_types\": [\"text\", \"image\"]}, {\"id\": \"Mistral-5-Nano-NemoChonk\", \"object\": \"model\", \"created\": 1797665626, \"owned_by\": \"tensorfold\", \"capabilities\": {\"text_generation\": true, \"context_fitted\": false, \"call_gates\": false, \"loop_guard\": false, \"thinking_budget\": true, \"reasoning\": true, \"reasoning_optional\": true, \"answer_limit\": false, \"structures\": true, \"logprobs\": false, \"penalties\": false, \"repetition_penalty\": false, \"prompt_logprobs\": false, \"prompt_cache\": true, \"cache_salt\": true, \"confidential_keep\": false, \"warm_turns\": true, \"plain_only\": false, \"decides\": false, \"pictures\": false, \"video\": false, \"greedy_only\": false, \"slide_conversations\": false, \"folded_memory\": false, \"pocket_usage\": false, \"vision\": true, \"speech\": false, \"embeddings\": false, \"readouts\": false, \"rerank\": false, \"thinking_switch\": true, \"thinking_applicable\": true, \"limits\": {\"max_images_per_request\": 4, \"max_videos_per_request\": null, \"context_window\": 1048576, \"max_output_tokens\": 1048575, \"default_output_tokens\": 32768, \"tools\": true, \"tool_choice_required\": true}}, \"context_length\": 1048576, \"max_model_len\": 1048576, \"reasoning\": {\"default_enabled\": false, \"supported_efforts\": [\"max\", \"high\", \"low\", \"none\"]}, \"input_types\": [\"text\", \"image\"]}]}",
+   "exit": 0
+  },
+  "chip": {
+   "value": "Apple M5 Ultra\n274877906944",
+   "exit": 0
+  }
+ },
+ "finished": "20261219-074259"
+}

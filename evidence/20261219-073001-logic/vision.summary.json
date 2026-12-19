@@ -1,0 +1,27 @@
+{
+ "ok": true,
+ "summary": "vision: 6/6 right; 0 errors, 0 cut, 142.2 tok/s",
+ "metrics": {
+  "skipped": false,
+  "right": 6,
+  "n": 6,
+  "pct": 100.0,
+  "missed": [],
+  "per_question": {
+   "color-shape": true,
+   "ocr-code": true,
+   "object-count": true,
+   "spatial-layout": true,
+   "multi-image-compare": true,
+   "chart-bar-max": true
+  },
+  "errors": 0,
+  "cut": 0,
+  "avg_s": 0.28,
+  "avg_tokens": 39.3,
+  "avg_tps": 142.2
+ },
+ "name": "vision",
+ "type": "vision",
+ "seconds": 1.7
+}

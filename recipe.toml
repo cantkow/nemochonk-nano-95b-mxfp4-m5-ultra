@@ -1,6 +1,6 @@
 # Recipe defaults for Mistral 5 Nano Preview (NemoChonk-Nano-95B-A7B-Preview, MXFP4/BF16)
-# with MTP-3 speculative decoding and 30-layer Pixtral vision on Apple M5 Ultra
-# (TensorFold native Metal 4 NAX, 1,048,576 context, ~76.58 GiB base Metal residency + 16 GiB prompt cache).
+# with MTP-3 + copy_drafts speculative decoding, 1M parallel DSA top-k, and 30-layer Pixtral vision on Apple M5 Ultra
+# (TensorFold native Metal 4 NAX, 1,048,576 context, ~75.41 GiB base Metal residency + 16 GiB prompt cache).
 
 [model]
 base_model = "mistralai/NemoChonk-Nano-95B-A7B-Preview"
@@ -12,7 +12,7 @@ format = "mxfp4"
 architecture = "mistral5 hybrid (72 layers / 40 blocks, 512 routed experts top-10, 1 shared expert, DSA topk=2048, GDP chunked WY, 3-stream wide residuals)"
 routed_expert_format = "mxfp4 (packed UE8M0 group-32)"
 backbone_disk_format = "bf16 (FP8 E4M3 metadata; dense/attention/shared/embed/lm_head kept BF16 for NAX prefill)"
-backbone_runtime_format = "q8_g64 dense decode weights + q4_g32 draft-only lm_head via TF_M5_Q8=1 (4.44 GiB)"
+backbone_runtime_format = "q4a_g32 affine dense decode weights + q8_g64 target lm_head/gate/w_db/wk/wq_b + 65K q4a draft-only lm_head via TF_M5_Q4=1 TF_M5_DRAFT_VOCAB=65536 (2.93 GiB; BF16 kept for NAX prefill)"
 tokenizer = "tekken v15 (262,144 vocab, 1,000 special tokens)"
 mtp_format = "mtp_layers.0, depth=3, dsa topk=2048 (1.74 GiB; bundled in checkpoint)"
 vision_format = "pixtral 30-layer ViT, 14x14 patch, max 1540x1540, 2x2 patch_merge (3.11 GiB + 0.71 GiB scratch; bundled in checkpoint)"
@@ -24,21 +24,21 @@ tensorfold_repo = "https://recipes.c21r.com/git/TensorFold.git"
 upstream_repo = "https://github.com/ashhart/TensorFold.git"
 upstream_base_sha = "c44436b7a5c0c5775b97288384bca9780fcfc7b1"
 tensorfold_branch = "feat/nemochonk-metal"
-tensorfold_sha = "6c492551546451224d8584677d7cd554c162f884"
-measured_commit_note = "Latest 1M qualification run 20261218-025800-logic (with prompt caching and thinking_budget) reports engine_commit 6c49255154 directly. Earlier 1M runs 20261218-011629-logic and 20261218-012002-prefill-1m (plus voxel runs) ran on c6937527ce; 131K run 20261218-000030-logic ran on 92543f85dc (identical binary to c6937527ce)."
+tensorfold_sha = "425299932d5b50ba7fdc1ef261ecba7c98726639"
+measured_commit_note = "Latest 1M qualification runs 20261219-073001-logic and 20261219-073346-prefill-1m report engine_commit 425299932d directly (1M parallel DSA top-k, M=1..16 verify + copy_drafts, affine Q4a backbone + Q8 target lm_head, 65K affine Q4a draft shortlist, c2 GEMV, opt-in IK8). Earlier 1M run 20261218-025800-logic (and voxel runs) ran on 6c49255154; 20261218-011629-logic and 20261218-012002-prefill-1m ran on c6937527ce."
 minimum_zig_version = "0.17.0"
 build_cmd = "zig build native -Doptimize=ReleaseFast"
-binary_sha256 = "c7a27048844a420fdad0ad9349d17afac00f75c4d7866b68f2ca77e1fdb84b26"
+binary_sha256 = "32a9ac7ef483b8585034f9642bba37c06bee4ef6aba09c24a0c4c5fe6388c206"
 pr_diff = "patches/feat-nemochonk-metal.diff"
 pr_source_dir = "source/"
-pr_commits = 5
+pr_commits = 8
 
 [hardware]
 tested_on = "1x Apple M5 Ultra (256 GB unified memory), macOS 27.2.1 (Metal 4 NAX)"
 minimum_memory_gb = 96
-measured_metal_gib = 76.58
-measured_metal_131k_gib = 66.30
-load_time_s = 33.5
+measured_metal_gib = 75.41
+measured_metal_131k_gib = 65.10
+load_time_s = 9.1
 
 [local]
 host = "0.0.0.0"
@@ -62,12 +62,17 @@ vision = true
 vision_urls = false
 
 [env]
-TF_M5_Q8 = "1"
+TF_M5_Q4 = "1"
+TF_M5_DRAFT_VOCAB = "65536"
+TF_METAL4_SPIN_US = "2000"
+TF_ADAPTIVE_DEPTH = "1"
+TF_INDEXED_SUFFIX = "1"
+TF_SUFFIX_VOTE = "1"
 TENSORFOLD_NO_UPDATE_CHECK = "1"
 
 [links]
-dossier = "https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-025800-logic/"
-prefill_1m_dossier = "https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-012002-prefill-1m/"
+dossier = "https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261219-073001-logic/"
+prefill_1m_dossier = "https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261219-073346-prefill-1m/"
 logic = "https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/"
 recipe_page = "https://recipes.c21r.com/recipe/nemochonk-nano-95b-mxfp4-m5-ultra/"
 pr_page = "https://recipes.c21r.com/recipe/nemochonk-nano-95b-mxfp4-m5-ultra/pr/"

@@ -1,7 +1,7 @@
 From 6c492551546451224d8584677d7cd554c162f884 Mon Sep 17 00:00:00 2001
-From: Christian Antkow <368362952+cantkow@users.noreply.github.com>
+From: BobClawblaw <288991054+BobClawblaw@users.noreply.github.com>
 Date: Thu, 17 Dec 2026 20:57:24 -0600
-Subject: [PATCH 5/5] mistral5: add prompt caching snapshots and
+Subject: [PATCH 5/8] mistral5: add prompt caching snapshots and
  optional-reasoning thinking_budget
 
 ---
@@ -809,3 +809,6 @@ index efaffa424f..840297f17f 100644
              srv.think_close_end = end;
          }
          // the header a memory prompt strips, encoded only where the engine serves learning
+-- 
+2.54.0 (Apple Git-157)
+

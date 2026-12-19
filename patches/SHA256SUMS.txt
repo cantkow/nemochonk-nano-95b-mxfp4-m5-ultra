@@ -1,6 +1,9 @@
-64d2f1934c3697a622ea9dc8f28d4d6aff0b62150672d17c2169fb7bece8f069  0001-Add-native-Metal-Mistral-5-NemoChonk-family-and-Tekk.patch
-c27d33498c658701db66caf4ea4e9253e8afeca8462e7584d15ad85289a9d4ed  0002-mistral5-optimize-Metal-4-NAX-prefill-and-concurrent.patch
-d016c8f4fc16fbc6135d9d698589b08945afa11c2b4713936b6cac20736ea544  0003-Enable-xgrammar-structured-output-and-Mistral-v15-to.patch
-d094100e8bcd4a0ac750b8973538f29d3a73ab6ef504438aa2f4ab185dcbdc33  0004-mistral5-add-MTP-3-speculative-decoding-and-Pixtral-.patch
-a79fad82472a04b4831eb39af3ef70a5546b8e16ff4e3e6dad38e58d0b574b54  0005-mistral5-add-prompt-caching-snapshots-and-optional-r.patch
-b1c6e23021c10b0844735fb8c07fc470b686d54eb976119198fe398cab25961e  feat-nemochonk-metal.diff
+ddbc6c2a893a7a17f26230d57570d363b6ee553e99051dd34ace46217b0c16d5  0001-Add-native-Metal-Mistral-5-NemoChonk-family-and-Tekk.patch
+071c3dd67797998d64cc79d22bfd1ed6697027767889d1de5664f0b093d15622  0002-mistral5-optimize-Metal-4-NAX-prefill-and-concurrent.patch
+2d5068d94257955091884c2d397016364585236a4d3dbb8b632f2dcf5159d12c  0003-Enable-xgrammar-structured-output-and-Mistral-v15-to.patch
+10f520e8cdeb16fe5fccafa0b75a28961b8de745cfb8c5cc86d3bbafa59122a2  0004-mistral5-add-MTP-3-speculative-decoding-and-Pixtral-.patch
+61bb4ad3914d12cf525e779f7dff0bfa3b4ed045ce6c2c3dcc4bb271073a1dd7  0005-mistral5-add-prompt-caching-snapshots-and-optional-r.patch
+e1e377c1c6405b6d85f2b9d9f38d43b3685718c99fcf219aa7ae24f6b5c4ce4f  0006-mistral5-add-Flash-422B-architecture-support-and-gro.patch
+0e5d0d059f40321b40e2b544b11c50c2cb17aff943211ecdf3e66b105366ef75  0007-mistral5-split-modules-and-Metal-shaders-under-600-l.patch
+03e237c5e09802a70ba1a59dd3237f1afa1e6a9fbbebf7136cb16f0b325b9efd  0008-mistral5-1M-DSA-parallel-topk-16-row-verify-copy_dra.patch
+fc9c27139f2268639cce5900ab0df39da6b3c0e8ba7f5c0248a0e83a5726d25d  feat-nemochonk-metal.diff

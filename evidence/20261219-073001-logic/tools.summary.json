@@ -1,0 +1,17 @@
+{
+ "ok": false,
+ "summary": "3/5 tool cases right; failed named (calls ['book_flight', 'book_flight']); named/stream (calls ['book_flight', 'book_flight'])",
+ "metrics": {
+  "passed": 3,
+  "cases": 5,
+  "avg_tps": 197.9,
+  "failures": [
+   "named (calls ['book_flight', 'book_flight'])",
+   "named/stream (calls ['book_flight', 'book_flight'])"
+  ],
+  "skipped": []
+ },
+ "name": "tools",
+ "type": "tools",
+ "seconds": 2.9
+}

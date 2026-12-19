@@ -1,0 +1,33 @@
+{
+ "ok": true,
+ "summary": "4406 tokens 6303.3 tok/s (0.699 s), 17490 tokens 7024.1 tok/s (2.49 s), 34961 tokens 6856.4 tok/s (5.099 s)",
+ "metrics": {
+  "4096": {
+   "status": 200,
+   "prompt_tokens": 4406,
+   "cached_tokens": 13,
+   "ttft": 0.699,
+   "tok_s": 6303.3,
+   "error": ""
+  },
+  "16384": {
+   "status": 200,
+   "prompt_tokens": 17490,
+   "cached_tokens": 13,
+   "ttft": 2.49,
+   "tok_s": 7024.1,
+   "error": ""
+  },
+  "32768": {
+   "status": 200,
+   "prompt_tokens": 34961,
+   "cached_tokens": 13,
+   "ttft": 5.099,
+   "tok_s": 6856.4,
+   "error": ""
+  }
+ },
+ "name": "prefill",
+ "type": "prefill",
+ "seconds": 8.4
+}

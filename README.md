@@ -2,32 +2,32 @@
 
 ![Mistral 5 Nano Preview (NemoChonk) on Apple M5 Ultra](social-card.png)
 
-**[Live Telemetry Dossier (`20261218-025800-logic`)](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-025800-logic/)** | **[1M Prefill Sweep (`20261218-012002-prefill-1m`)](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-012002-prefill-1m/)** | **[10-Question Logic Gate](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/)** | **[PR Code & Diff (`feat/nemochonk-metal`)](docs/PR.md)** | **[Browse Source (`30` files)](https://recipes.c21r.com/recipe/nemochonk-nano-95b-mxfp4-m5-ultra/?tab=files&dir=source)** | **[Download `.tar.gz`](https://recipes.c21r.com/archives/nemochonk-nano-95b-mxfp4-m5-ultra.tar.gz)**
+**[Live Telemetry Dossier (`20261219-073001-logic`)](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261219-073001-logic/)** | **[1M Prefill Sweep (`20261219-073346-prefill-1m`)](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261219-073346-prefill-1m/)** | **[10-Question Logic Gate](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/)** | **[PR Code & Diff (`feat/nemochonk-metal`)](docs/PR.md)** | **[Browse Source (`55` files)](https://recipes.c21r.com/recipe/nemochonk-nano-95b-mxfp4-m5-ultra/?tab=files&dir=source)** | **[Download `.tar.gz`](https://recipes.c21r.com/archives/nemochonk-nano-95b-mxfp4-m5-ultra.tar.gz)**
 
-Official [`mistralai/NemoChonk-Nano-95B-A7B-Preview`](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) checkpoint (**95B total / 7B active**, MXFP4 routed experts + BF16 dense/attention/shared/embed/head, `58.98 GiB` on disk, no re-quantization required) running natively on **Apple M5 Ultra** via TensorFold Metal 4 NAX (`mistral5` family, `6c49255154` on `feat/nemochonk-metal`) with **1M (`1,048,576`) native context**, **MTP-3 speculative decoding**, **30-layer Pixtral vision**, **xgrammar structured output**, **prompt caching with warm turns (`--prompt-cache-gib 16`)**, **optional-reasoning `thinking_budget`**, **Tekken v15** tokenizer/renderer, and **`--no-thinking` default** (`76.58 GiB` base Metal residency at 1M + `16 GiB` prompt cache; `66.30 GiB` base at 131K for 96 GB Macs).
+Official [`mistralai/NemoChonk-Nano-95B-A7B-Preview`](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) checkpoint (**95B total / 7B active**, MXFP4 routed experts + BF16 dense/attention/shared/embed/head, `58.98 GiB` on disk, no re-quantization required) running natively on **Apple M5 Ultra** via TensorFold Metal 4 NAX (`mistral5` family, `425299932d` on `feat/nemochonk-metal`) with **1M (`1,048,576`) native context**, **multi-TG parallel 1M DSA radix top-k (`162.5 tok/s` decode and `2,913.9 tok/s` prefill at 1M)**, **affine Q4a/Q8 decode (`TF_M5_Q4=1`) + `65K` Q4a draft shortlist**, **MTP-3 + `copy_drafts` speculative decoding (`M=1..16` bit-exact)**, **30-layer Pixtral vision**, **xgrammar structured output**, **prompt caching with warm turns (`--prompt-cache-gib 16`)**, **optional-reasoning `thinking_budget`**, **Tekken v15** tokenizer/renderer, and **`--no-thinking` default** (`75.41 GiB` base Metal residency at 1M + `16 GiB` prompt cache; `65.10 GiB` base at 131K for 96 GB Macs).
 
-## Headline Results (`20261218-025800-logic` @ 1M vs Prior `c6937527ce`)
+## Headline Results (`20261219-073001-logic` & `20261219-073346-prefill-1m` @ 1M vs Prior `6c49255154`)
 
-Comparing the prior 1M run without prompt caching or `thinking_budget` (`20261218-011629-logic`, commit `c6937527ce`) against the current 1M qualification (`20261218-025800-logic`, commit `6c49255154`, `--prompt-cache-gib 16`, `thinking_budget = true`, `TF_M5_Q8=1`, `1,048,576` window):
+Comparing the prior 1M qualification (`20261218-025800-logic` on `6c49255154`, `TF_M5_Q8=1`, `M=1..4` verify) against the current 1M qualification (`20261219-073001-logic` and `20261219-073346-prefill-1m` on `425299932d`, `TF_M5_Q4=1`, `TF_M5_DRAFT_VOCAB=65536`, `TF_METAL4_SPIN_US=2000`, `TF_ADAPTIVE_DEPTH=1`, `TF_INDEXED_SUFFIX=1`, `TF_SUFFIX_VOTE=1`, `M=1..16` verify + `copy_drafts`, multi-TG 1M DSA top-k):
 
-| Metric | Prior 1M (`c6937527ce`) | Current 1M + Cache + Budget (`6c49255154`) | Delta |
+| Metric | Prior 1M (`6c49255154`, Q8) | Current 1M (`425299932d`, Q4a + 1M DSA) | Delta |
 |---|---:|---:|---:|
-| **Hermes Agentic** | PASS (`18.1s`, `0.0%` cache, `2.68s` TTFT) | **PASS (`7.5s`, `88.6%` cache, `0.49s` TTFT)** | **`-58.6%`** wall time (**`5.5x`** TTFT) |
-| **Speculative drafted (avg)** | `179.9 tok/s` (`1.55x`, `4/4` exact) | **`169.8 tok/s`** | **`1.50x`** vs `113.5` plain (`4/4` exact) |
-| **Peak structured decode (256 tok)** | `222.9 tok/s` (`1.88x`) | **`219.4 tok/s`** | **`1.90x`** vs `115.5` plain |
-| **Logic (thinking off, 16K)** | `10/10` (`180.3 tok/s`, `47.8s`) | **`10/10` (`175.3 tok/s`, `33.1s`)** | **`10/10`** (peak `226.5` on `code-trace`) |
-| **Logic (thinking on, 50K)** | `10/10` (`174.5 tok/s`, `43.2s`) | **`10/10` (`168.4 tok/s`, `35.5s`)** | **`10/10`** (`0` cut, `0` leaks) |
-| **GSM8K-50 (thinking off)** | `39/50` (`190.7 tok/s`, `43s`) | **`37/50` (`171.3 tok/s`, `44s`)** | `0` errors |
-| **MMLU-57 (thinking off)** | `34/57` (`140.3 tok/s`, `20s`) | **`33/57` (`115.5 tok/s`, `23s`)** | `0` errors |
-| **Prefill (4.4K / 17.5K / 35.0K)** | `6,621 / 6,833 / 6,694 tok/s` | **`6,006 / 6,606 / 6,365 tok/s`** | includes snapshot saves & warm queue |
-| **1M Cold Prefill (`1,023,766` tok)** | `1,971.0 tok/s` (`519.4s`) | *(from `20261218-012002-prefill-1m`)* | `65%` free RAM idle & busy |
-| **1M NIAH Recall (50% depth)** | `4/4 (100%)` | *(from `niah-1m-20261218.json`)* | `131K / 262K / 525K / 1,008K` exact |
-| **Structured (`xgrammar`)** | `18/18` (`153.6 tok/s`) | **`18/18` (`150.3 tok/s`)** | `drafted == plain 12/12` |
-| **Tools** | `3/5` (`193.6 tok/s`) | **`3/5` (`174.4 tok/s`)** | same duplicate-call note below |
-| **Built-in Vision** | `6/6` (`124.6 tok/s`, `1.7s`) | **`6/6` (`119.6 tok/s`, `1.8s`)** | `100.0%` |
-| **Prompt cache / `thinking_budget`** | `false` / `false` | **`true` (`16 GiB`) / `true`** | `warm_turns = true`, `think_start`-gated |
+| **1M Decode (`1,023,681` tok)** | `30.9 tok/s` (`c6937527ce`) | **`162.5 tok/s`** (`4/4` MTP accept) | **`5.26x`** faster at 1M |
+| **1M Cold Prefill (`1,023,681` tok)** | `1,971.0 tok/s` (`519.4s`) | **`2,913.9 tok/s` (`351.3s`)** | **`+47.8%`** (`-168.1s`) |
+| **Speculative wall-clock (avg 4 cases)** | `169.8 tok/s` vs `113.5` plain (`1.50x`) | **`205.3 tok/s` vs `142.4` plain (`1.44x`)** | **`+20.9%`** drafted / **`+25.5%`** plain (`4/4` exact) |
+| **Peak structured decode (256 tok)** | `219.4 tok/s` (`1.90x`) | **`244.5 tok/s` (`234.2` wall)** | **`+11.4%`** (`1.63x` vs `149.6` plain) |
+| **Logic (thinking off, 16K)** | `10/10` (`175.3 tok/s`, `33.1s`) | **`10/10` (`200.4 tok/s`, peak `278.3` on `code-trace`)** | **`10/10`** (`+14.3%` tok/s) |
+| **Logic (thinking on, 50K)** | `10/10` (`168.4 tok/s`, `35.5s`) | **`10/10` (`196.8 tok/s`, `26.5s`)** | **`10/10`** (`+16.9%` tok/s, `0` cut, `0` leaks) |
+| **GSM8K-50 (thinking off)** | `37/50` (`74.0%`, `171.3 tok/s`, `44s`) | **`40/50` (`80.0%`, `230.1 tok/s`, `40s`)** | **`+34.3%`** tok/s, **`+6.0%`** acc |
+| **MMLU-57 (thinking off)** | `33/57` (`57.9%`, `115.5 tok/s`, `23s`) | **`37/57` (`64.9%`, `146.1 tok/s`, `22s`)** | **`+26.5%`** tok/s, **`+7.0%`** acc |
+| **Hermes Agentic** | PASS (`7.5s`, `88.6%` cache, `0.49s` TTFT) | **PASS (`6.5s`, `88.6%` cache, `0.43s` TTFT)** | **`-13.3%`** wall time |
+| **Prefill (4.4K / 17.5K / 35.0K)** | `6,006 / 6,606 / 6,365 tok/s` | **`6,303 / 7,024 / 6,856 tok/s`** | **`+6.3%` to `+7.7%`** |
+| **Structured (`xgrammar`)** | `18/18` (`150.3 tok/s`) | **`18/18` (`176.9 tok/s`)** | **`+17.7%`** (`drafted == plain 12/12`) |
+| **Tools** | `3/5` (`174.4 tok/s`) | **`3/5` (`197.9 tok/s`)** | **`+13.5%`** (same duplicate-call note below) |
+| **Built-in Vision** | `6/6` (`119.6 tok/s`, `1.8s`) | **`6/6` (`142.2 tok/s`, `1.7s`)** | **`+18.9%`** (`100.0%`) |
+| **Base Metal Residency (1M)** | `76.58 GiB` | **`75.41 GiB`** (loaded in `9.1s`) | **`-1.17 GiB`** |
 
-*(Binary SHA-256 `c7a27048844a420fdad0ad9349d17afac00f75c4d7866b68f2ca77e1fdb84b26`, commit `6c49255154`. Prior 1M run [`20261218-011629-logic`](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-011629-logic/) ran `c6937527ce`, and 131K run [`20261218-000030-logic`](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-000030-logic/) ran `92543f85dc` at `66.30 GiB`.)*
+*(Binary SHA-256 `32a9ac7ef483b8585034f9642bba37c06bee4ef6aba09c24a0c4c5fe6388c206`, commit `425299932d`. Prior 1M runs [`20261218-025800-logic`](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-025800-logic/) ran `6c49255154`, [`20261218-011629-logic`](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-011629-logic/) and [`20261218-012002-prefill-1m`](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-012002-prefill-1m/) ran `c6937527ce`, and 131K run [`20261218-000030-logic`](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-000030-logic/) ran `92543f85dc`.)*
 
 ## Weights & Artifacts (Pinned Revision `734979ee`)
 
@@ -48,23 +48,24 @@ This recipe runs directly off the official Hugging Face release [`mistralai/Nemo
 ## Architecture & Metal Memory Footprint
 
 - **Model architecture:** 72 layers (`40` blocks in TensorFold `mistral5`, hybrid pattern `M-M-M*EM...`: `8` full DSA attention + `32` GDP linear + FFN/MoE), `dim=3072`, `n_heads=16`, `n_kv_heads=1`, `head_dim=256`, `hidden_dim=12288`, `512` routed MXFP4 experts (`top-10`, `expert_hidden_dim=4096`, `expert_latent_dim=768`, `routed_scale=3.16`, `shortcut_moe_pos1=true`), `1` shared expert, DSA sparse attention (`topk=2048`), `nope` (no RoPE/YaRN override needed for 1M), GDP linear layers (`24` QK/V heads, `3` Householder transforms), 3-stream wide residuals, `squared_relu` FFN, Tekken v15 tokenizer (`vocab_size=262,144`, `1,000` special tokens), `max_position_embeddings=1,048,576`.
-- **Metal memory (`1` stream, `TF_M5_Q8=1`, `mtp=3`, `vision=on`):** **`76.58 GiB`** at `1,048,576` context (loaded in `33.5s`; or **`66.30 GiB`** at `131,072` context via `CONTEXT=131072`):
+- **Metal memory (`1` stream, `TF_M5_Q4=1`, `TF_M5_DRAFT_VOCAB=65536`, `mtp=3`, `vision=on`):** **`75.41 GiB`** at `1,048,576` context (loaded in `9.1s`; or **`65.10 GiB`** at `131,072` context via `CONTEXT=131072`; opt-in `TF_M5_IK_Q8=1` saves another `~1.36 GiB` at 1M):
   - `53.94 GiB` base aligned Metal weights (MXFP4 routed experts + BF16 backbone/embed/head)
   - `1.74 GiB` MTP-3 drafter (`mtp_layers.0`, `depth=3`, DSA `topk=2048`)
   - `3.11 GiB` Pixtral 30-layer ViT + `2x2` `patch_merger` (`58.79 GiB` total weights)
-  - `4.44 GiB` on-the-fly Q8/Q4 decode weights (`group-64` Q8 dense + `group-32` Q4 draft-only `lm_head`; BF16 retained for NAX prefill)
-  - `11.38 GiB` recurrent/KV state at 1M (`4.00 GiB` K + `4.00 GiB` V + `2.00 GiB` indexer K + `1.25 GiB` MTP KV/IK + GDP/history; `1.54 GiB` at 131K)
-  - `1.97 GiB` scratch buffers at 1M (including `0.50 GiB` `dsa_scores` and `0.71 GiB` vision scratch for up to `12,100` patches / `1540x1540`; `1.53 GiB` at 131K)
+  - `2.93 GiB` on-the-fly affine Q4a/Q8 decode weights (`group-32` affine Q4a dense projections + `group-64` Q8 target `lm_head`/router `gate`/`w_db`/`wk`/`wq_b` + `65K` affine Q4a draft-only `lm_head`; BF16 retained for NAX prefill)
+  - `11.71 GiB` recurrent/KV state at 1M (`4.00 GiB` K + `4.00 GiB` V + `2.00 GiB` indexer K + `1.25 GiB` MTP KV/IK + 16-row verify GDP/conv history)
+  - `1.98 GiB` scratch buffers at 1M (including `0.50 GiB` `dsa_scores`, parallel top-k scratch, and `0.71 GiB` vision scratch for up to `12,100` patches / `1540x1540`)
 
-## Engine & PR Patch Highlights (`6c49255154`)
+## Engine & PR Patch Highlights (`425299932d`)
 
-See the dedicated **[PR Patch & Diff page](docs/PR.md)** for the 5 individual `git format-patch` files, the combined `480 KB` unified diff (`patches/feat-nemochonk-metal.diff`), `SHA256SUMS.txt`, all 30 added/modified TensorFold source files (`source/`), and `git am` / `git apply` instructions against upstream `ashhart/TensorFold@c44436b7a5`.
+See the dedicated **[PR Patch & Diff page](docs/PR.md)** for the 8 individual `git format-patch` files, the combined `579 KB` unified diff (`patches/feat-nemochonk-metal.diff`), `SHA256SUMS.txt`, all 55 added/modified TensorFold source files (`source/`), and `git am` / `git apply` instructions against upstream `ashhart/TensorFold@c44436b7a5`.
 
-- **MTP-3 speculative decoding:** Exact `M=1..4` batched verification, deferred `keepSlot` rollback blit inside the next `forwardSlotEx` command buffer, post-norm `h` for both `d=0` and `d>=1`, and a lossless draft-only `group-32` Q4 `lm_head` (`m5_q4_quant` / `m5_q4_mv_f32_c1`) running at `0.417-0.431 ms` (`1,052-1,086 GB/s`) for the `262K` vocab.
-- **Bit-exact parity (`tf-m5-bench --verify`):** `max_abs=0.000e0` on both `TF_M5_Q8=1` and `TF_M5_Q8=0` across `short`, `rollback` (`keep=1..3`), `cross128`, `cross2048`, and `15x cross2048_repeat` (after deterministic prefix-sum compaction in `m5_dsa_topk` and separate `threadgroup float tgv[8]` variance storage in `m5_layernorm`). Set `TF_M5_Q8=0` if you want pure BF16 decode with zero target-weight quantization.
-- **Pixtral 30-layer ViT (`--vision`):** Metal 4 NAX FlashAttention (`m5_vis_attn_nax`), `2x2` channel-first `patch_merger`, `gelu_tanh`, `[IMG]`/`[IMG_BREAK]`/`[IMG_END]` row pieces, `m5_scatter_vis_wide`, and v15 template single-trailing-image reordering. 30-layer NAX vs fallback (`12x12` = 144 patches): `max_abs=0.02734`, `rel_rmse=0.02598`, `nonfinite=0`. Median encode latency on M5 Ultra: `336x336` (`576 -> 144 tok`) `24.3 ms`, `896x896` (`4,096 -> 1,024 tok`) `271.4 ms`, `1540x1540` (`12,100 -> 3,025 tok`) `1,749.5 ms`. Vision + MTP-3 greedy parity verified `exact=True` on `object-count` (`113` tok) and `multi-image-compare` (`50` tok).
-- **Default `--no-thinking` & `thinking_budget`:** Thinking is off unless the request explicitly enables it via `chat_template_kwargs.enable_thinking` (or `reasoning_effort`). Optional `think_start` token gating in `lanes/stream.zig` arms `thinking_budget` only when `[THINK]` is emitted at token 0 and counts tokens after it (including mid-batch inside the first speculative verify window), leaving direct answers untouched. Verified live at budgets `1`, `16`, `64`, structured JSON schema + `32` (`{"p": 101, "q": 103}` after `116` reasoning chars), and direct-answer (`enable_thinking: false`, budgets `4` and `8`, zero injected closers).
-- **Prompt caching & warm turns (`--prompt-cache-gib 16`):** GPU blit snapshots copy GDP `ssm`/`conv`, 8 full-attention KV/indexer prefixes, and optional MTP-3 KV/indexer prefixes (`~25 MiB + 11.25 KiB/tok`) into a dedicated `snap_resident` Metal 4 residency set, keyed with `lookahead = 1`, `warm = .on`, and `repeat_min = 1`. Cached vision images are skipped before invoking ViT, prefill tails stay on BF16 (`allow_q8 = false` in `step`), and MTP-less snapshots are safely rejected and discarded if requested with `draft=true`. On `9,756`-token prompts, shared system branches hit `9,744/9,756` (`0.057s` vs `1.773s` cold TTFT, exact SHA `f1d0e6febc8d` across drafted/undrafted), exact repeats hit `9,755/9,756` (`0.018s` TTFT, exact SHA `4e92b38318fb`), and vision repeats hit `2,200/2,201` (`0.016s` vs `0.771s` cold TTFT, exact SHA `38ee7180e525`). On multi-turn `agentic-hermes`, warm cache rose from `0.0%` to **`88.6%`**, cutting avg TTFT from `2.68s` to **`0.49s`** and total wall time from `18.1s` to **`7.5s`**.
+- **1M-Context DSA Parallel Radix Top-K & Multi-Row Scores (`metal_dsa_long.metal`, 100% lossless):** Multi-TG deterministic parallel radix top-k (`m5_dsa_topk_init/hist/pick/count/emit` for `kv_len > 8192`) and shared-`ik_cache` multi-row scores (`m5_dsa_scores_r4/r8` with an unrolled `n_heads == 4` fast path) cut 1M DSA from `8.98 ms` to `0.74 ms` (`M=1`, **12.1x**) and `1.18 ms` (`M=4`, **7.7x**) per layer with `exact=true mm=0`. Drives 1M decode from `30.9 tok/s` to **`162.5 tok/s` (5.26x)** and 1M cold prefill from `1,971 tok/s` (`519.4s`) to **`2,913.9 tok/s` (`351.3s`, +47.8%)**. Opt-in `TF_M5_IK_Q8=1` quantizes `ik_cache` to INT8 + FP32 scale while keeping K/V exact BF16 (`~1.36 GiB` savings at 1M).
+- **16-Row Verify Windows, `copy_drafts = true`, & Draft Shortlist:** Raises `max_verify_rows` from `4` to `16` with `tg.y`-tiled multi-row BF16/Q8/Q4/Q4a GEMV and `tile_m = 4` verify MXFP4 routing, enabling `copy_drafts = true` (`TF_ADAPTIVE_DEPTH=1`, `TF_INDEXED_SUFFIX=1`, `TF_SUFFIX_VOTE=1`) with calibrated `win_costs[1..16]`. Draft-only affine Q4a `lm_head` shortlist (`TF_M5_DRAFT_VOCAB=65536`, `0` = full `262K`) runs at **`0.104 ms` (`1,205 GB/s`)** instead of `0.42 ms`.
+- **Affine Q4a/Q8 Decode Backbone (`TF_M5_Q4=1`) & `c2` GEMV:** On-the-fly `group-32` affine Q4a (`metal_linear_q4a.metal`, `half2` scale+min) for dense projections while keeping target `lm_head`, router `gate`, `w_db`, `wk`, and `wq_b` in `group-64` Q8, plus `M=1` `c2` GEMV for large BF16-output projections and `K % 64 == 0` Q8 alignment (quantizing Nano `up_proj` `K=768`). Set `TF_M5_Q4=0 TF_M5_Q8=1` for all-Q8 decode (`~122 tok/s` plain / `~183 tok/s` drafted) or `TF_M5_Q4=0 TF_M5_Q8=0` for pure BF16 decode.
+- **Bit-exact parity (`tf-m5-bench --verify` & `--long`):** `max_abs=0.000e0` across `M=1..16`, deferred rollback (`keep=1, 3, 7, 15`), `short`, `cross128`, `cross2048`, and `15x cross2048_repeat` on Q8 (`TF_M5_Q8=1`), affine Q4a (`TF_M5_Q4=1`), and symmetric `q4_aggr` (`TF_M5_Q8=5`), plus `mm=0` across `16K/262K/1M` on `--long` (both BF16 and INT8 `ik_cache`).
+- **Pixtral 30-layer ViT (`--vision`):** Metal 4 NAX FlashAttention (`m5_vis_attn_nax`), `2x2` channel-first `patch_merger`, `gelu_tanh`, `[IMG]`/`[IMG_BREAK]`/`[IMG_END]` row pieces, `m5_scatter_vis_wide`, and v15 template single-trailing-image reordering. Median encode latency on M5 Ultra: `336x336` (`576 -> 144 tok`) `23.5 ms`, `896x896` (`4,096 -> 1,024 tok`) `261.5 ms`, `1540x1540` (`12,100 -> 3,025 tok`) `1,685.0 ms`.
+- **Default `--no-thinking`, `thinking_budget`, & Prompt Caching (`--prompt-cache-gib 16`):** Thinking is off unless explicitly requested; `think_start`-gated `thinking_budget` arms only when `[THINK]` is emitted at token 0. GPU blit snapshots copy GDP `ssm`/`conv`, 8 full-attention KV/indexer prefixes (including `ik_scale` when `TF_M5_IK_Q8=1`), and MTP KV/indexer prefixes, achieving **`88.6%` warm cache** and **`6.5s`** wall time on multi-turn `agentic-hermes`.
 
 ## Quick Start
 
@@ -74,11 +75,11 @@ See the dedicated **[PR Patch & Diff page](docs/PR.md)** for the 5 individual `g
 git clone https://recipes.c21r.com/git/nemochonk-nano-95b-mxfp4-m5-ultra.git
 git clone --branch feat/nemochonk-metal --single-branch https://recipes.c21r.com/git/TensorFold.git ~/github/TensorFold-nemochonk
 cd ~/github/TensorFold-nemochonk
-git checkout 6c492551546451224d8584677d7cd554c162f884
+git checkout 425299932d5b50ba7fdc1ef261ecba7c98726639
 zig build native -Doptimize=ReleaseFast
 ```
 
-*(Hosted directly on `recipes.c21r.com` over public Git Smart HTTP; no GitHub account or token is required. You can also clone upstream `https://github.com/ashhart/TensorFold.git` at `c44436b7a5` and apply the bundled patches from `patches/`, or browse all 30 modified/added source files directly under `source/`.)*
+*(Hosted directly on `recipes.c21r.com` over public Git Smart HTTP; no GitHub account or token is required. You can also clone upstream `https://github.com/ashhart/TensorFold.git` at `c44436b7a5` and apply the bundled patches from `patches/`, or browse all 55 modified/added source files directly under `source/`.)*
 
 ### 2. Optional: Build `libtfgrammar.dylib` (Structured Output & Tool Grammar)
 
@@ -108,7 +109,7 @@ TENSORFOLD_API_KEY="change-me" ./serve_target.sh up 8888
 ./serve_target.sh status 8888
 ```
 
-*(Non-loopback binds on `0.0.0.0` require `TENSORFOLD_API_KEY` via `Authorization: Bearer` or `x-api-key`. Default `CONTEXT=1048576` uses `76.58 GiB` base Metal residency plus `PROMPT_CACHE_GIB=16` (`~11.28 GiB` per full 1M snapshot; set `PROMPT_CACHE_GIB=0` to disable); on 96 GB Macs, pass `CONTEXT=131072 PROMPT_CACHE_GIB=4` for `66.30 GiB` base.)*
+*(Non-loopback binds on `0.0.0.0` require `TENSORFOLD_API_KEY` via `Authorization: Bearer` or `x-api-key`. Default `CONTEXT=1048576` uses `75.41 GiB` base Metal residency plus `PROMPT_CACHE_GIB=16` (`~11.28 GiB` per full 1M snapshot; set `PROMPT_CACHE_GIB=0` to disable); on 96 GB Macs, pass `CONTEXT=131072 PROMPT_CACHE_GIB=4` for `65.10 GiB` base, or add `TF_M5_IK_Q8=1` to save `~1.36 GiB` at 1M.)*
 
 ### 5. Boot on Startup (macOS `LaunchDaemon`)
 
@@ -122,22 +123,24 @@ sudo launchctl enable system/com.tensorfold.nemochonk-mxfp4
 sudo launchctl bootstrap system /Library/LaunchDaemons/com.tensorfold.nemochonk-mxfp4.plist
 ```
 
-## Qualification (`recipe-harness` Run `20261218-025800-logic` @ 1M Context)
+## Qualification (`recipe-harness` Runs `20261219-073001-logic` & `20261219-073346-prefill-1m` @ 1M Context)
 
-Full scrubbed transcripts and summaries are archived in [`evidence/20261218-025800-logic/`](evidence/20261218-025800-logic/), [`evidence/20261218-011629-logic/`](evidence/20261218-011629-logic/), [`evidence/20261218-012002-prefill-1m/`](evidence/20261218-012002-prefill-1m/), and [`evidence/niah-1m-20261218.json`](evidence/niah-1m-20261218.json).
+Full scrubbed transcripts and summaries are archived in [`evidence/20261219-073001-logic/`](evidence/20261219-073001-logic/), [`evidence/20261219-073346-prefill-1m/`](evidence/20261219-073346-prefill-1m/), [`evidence/20261218-025800-logic/`](evidence/20261218-025800-logic/), [`evidence/20261218-012002-prefill-1m/`](evidence/20261218-012002-prefill-1m/), and [`evidence/niah-1m-20261218.json`](evidence/niah-1m-20261218.json).
 
-### 1M context cold prefill sweep (`20261218-012002-prefill-1m`) & NIAH recall
+### 1M context cold prefill sweep (`20261219-073346-prefill-1m`) & NIAH recall
 
-[Run `20261218-012002-prefill-1m` Dossier](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-012002-prefill-1m/) (`plans/prefill-1m.toml`, thinking off, `max_tokens=8`, `temperature=0`, `65%` system-wide free memory both idle and busy; decode tok/s and MTP-3 acceptance from `server.log`):
+[Run `20261219-073346-prefill-1m` Dossier](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261219-073346-prefill-1m/) (`plans/prefill-1m.toml`, commit `425299932d`, thinking off, `max_tokens=8`, `temperature=0`, `61%` system-wide free memory both idle and busy; decode tok/s and MTP-3 acceptance from `launchd.log`):
 
 | Prompt Tokens | Cold Prefill (tok/s) | TTFT (s) | Decode (tok/s) | MTP-3 Accept |
 |---:|---:|---:|---:|---:|
-| `4,425` | **`6,624.3`** | `0.668` | `147.4` | `3/8` |
-| `34,964` | **`6,685.3`** | `5.230` | `148.4` | `3/5` |
-| `131,012` | **`5,553.5`** | `23.591` | `138.6` | `4/4` |
-| `262,293` | **`4,418.3`** | `59.365` | `93.8` | `4/6` |
-| `524,204` | **`3,089.6`** | `169.667` | `59.6` | `4/6` |
-| `1,023,766` | **`1,971.0`** | `519.426` | `30.9` | `4/4` |
+| `4,394` | **`6,739.3`** | `0.652` | **`263.4`** | `4/4` |
+| `35,026` | **`6,873.2`** | `5.096` | **`247.1`** | `4/4` |
+| `131,068` | **`6,283.5`** | `20.859` | **`178.7`** | `3/5` |
+| `262,175` | **`5,455.8`** | `48.054` | **`215.1`** | `4/5` |
+| `524,369` | **`4,174.5`** | `125.611` | **`197.6`** | `4/4` |
+| `1,023,681` | **`2,913.9`** | **`351.306`** | **`162.5`** | `4/4` |
+
+*(Vs prior `20261218-012002-prefill-1m` at 1M: cold prefill jumped `+47.8%` from `1,971.0 tok/s` / `519.4s` to `2,913.9 tok/s` / `351.3s`, and 1M decode jumped **`5.26x`** from `30.9 tok/s` to **`162.5 tok/s`**.)*
 
 **Needle-in-a-Haystack (50% depth, unique random passkey, `temperature=0`, `thinking=false`, `6`-token verbatim reply, `0` reasoning tokens):**
 
@@ -150,60 +153,60 @@ Full scrubbed transcripts and summaries are archived in [`evidence/20261218-0258
 
 ### 10-question logic gate (Thinking Off vs Thinking On)
 
-Live interactive results (side-by-side Before/After replies and full Chain of Thought): [10-Question Logic Gate](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/) | [Run `20261218-025800-logic` Dossier](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261218-025800-logic/)
+Live interactive results (side-by-side Before/After replies and full Chain of Thought): [10-Question Logic Gate](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/) | [Run `20261219-073001-logic` Dossier](https://recipes.c21r.com/target/nemochonk-nano-95b-mxfp4-m5/20261219-073001-logic/)
 
-- **Thinking Off** (`max_tokens=16,384`): **10/10 (100.0%)** | **175.3 tok/s** | 5,804 completion tokens | 33.1s total | 0 truncated
-- **Thinking On** (`max_tokens=50,176`): **10/10 (100.0%)** | **168.4 tok/s** | 5,970 completion tokens | 18,481 reasoning chars | 35.5s total | 0 truncated | 0 `<think>` leaks
+- **Thinking Off** (`max_tokens=16,384`): **10/10 (100.0%)** | **200.4 tok/s** | 7,484 completion tokens | 37.3s total | 0 truncated
+- **Thinking On** (`max_tokens=50,176`): **10/10 (100.0%)** | **196.8 tok/s** | 5,207 completion tokens | 15,431 reasoning chars | 26.5s total | 0 truncated | 0 `<think>` leaks
 
 | # | Question | Dimension | Ground Truth | Thinking Off | Thinking On | Delta | Trace |
 |---:|---|---|---:|---|---|---|---|
-| 1 | `river-capacity` | Premise faithfulness (anti-memorization) | `3` | **PASS** (`3`, 162.5 tok/s, 10.78s, 1,751 tok) | **PASS** (`3`, 162.6 tok/s, 14.71s, 2,392 tok, 9,077c think) | both pass | [Before/After](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/river-capacity/) |
-| 2 | `syllogism` | Formal quantifier and syllogistic logic | `C` | **PASS** (`C`, 14.5 tok/s, 0.14s, 2 tok) | **PASS** (`C`, 166.3 tok/s, 1.41s, 235 tok, 829c think) | both pass | [Before/After](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/syllogism/) |
-| 3 | `knights-knaves` | Self-referential truth-table deduction | `Bob` | **PASS** (`Bob`, 196.4 tok/s, 4.51s, 885 tok) | **PASS** (`Bob`, 171.2 tok/s, 3.19s, 547 tok, 1,689c think) | both pass | [Before/After](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/knights-knaves/) |
-| 4 | `scheduling-csp` | Constraint satisfaction and ordering | `Delta` | **PASS** (`Delta`, 195.7 tok/s, 2.88s, 563 tok) | **PASS** (`Delta`, 172.9 tok/s, 2.44s, 422 tok, 1,229c think) | both pass | [Before/After](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/scheduling-csp/) |
-| 5 | `bayes-base-rate` | Conditional probability (base-rate Bayes) | `25` | **PASS** (`25`, 164.4 tok/s, 1.56s, 257 tok) | **PASS** (`25`, 176.8 tok/s, 1.24s, 219 tok, 529c think) | both pass | [Before/After](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/bayes-base-rate/) |
-| 6 | `state-tracking` | Sequential state tracking and mutation | `23` | **PASS** (`23`, 167.4 tok/s, 1.51s, 253 tok) | **PASS** (`23`, 175.3 tok/s, 1.77s, 310 tok, 667c think) | both pass | [Before/After](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/state-tracking/) |
-| 7 | `code-trace` | Algorithmic control-flow simulation | `68` | **PASS** (`68`, 226.5 tok/s, 1.96s, 444 tok) | **PASS** (`68`, 193.8 tok/s, 2.82s, 546 tok, 999c think) | both pass | [Before/After](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/code-trace/) |
-| 8 | `adversarial-pigeonhole` | Adversarial worst-case combinatorics | `21` | **PASS** (`21`, 160.7 tok/s, 5.45s, 876 tok) | **PASS** (`21`, 155.0 tok/s, 3.81s, 590 tok, 1,896c think) | both pass | [Before/After](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/adversarial-pigeonhole/) |
-| 9 | `modular-crt` | Modular arithmetic (staggered schedules) | `58` | **PASS** (`58`, 187.9 tok/s, 2.11s, 396 tok) | **PASS** (`58`, 185.5 tok/s, 2.24s, 415 tok, 670c think) | both pass | [Before/After](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/modular-crt/) |
-| 10 | `dedup-invariant` | Non-linear ratio conservation invariant | `100` | **PASS** (`100`, 169.8 tok/s, 2.22s, 377 tok) | **PASS** (`100`, 160.8 tok/s, 1.83s, 294 tok, 896c think) | both pass | [Before/After](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/dedup-invariant/) |
+| 1 | `river-capacity` | Premise faithfulness (anti-memorization) | `3` | **PASS** (`3`, 184.4 tok/s, 18.42s, 3,397 tok) | **PASS** (`3`, 190.1 tok/s, 8.47s, 1,610 tok, 6,341c think) | both pass | [Before/After](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/river-capacity/) |
+| 2 | `syllogism` | Formal quantifier and syllogistic logic | `C` | **PASS** (`C`, 19.0 tok/s, 0.11s, 2 tok) | **PASS** (`C`, 169.6 tok/s, 1.47s, 249 tok, 934c think) | both pass | [Before/After](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/syllogism/) |
+| 3 | `knights-knaves` | Self-referential truth-table deduction | `Bob` | **PASS** (`Bob`, 218.7 tok/s, 3.23s, 707 tok) | **PASS** (`Bob`, 199.0 tok/s, 2.68s, 533 tok, 1,663c think) | both pass | [Before/After](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/knights-knaves/) |
+| 4 | `scheduling-csp` | Constraint satisfaction and ordering | `Delta` | **PASS** (`Delta`, 235.1 tok/s, 2.91s, 683 tok) | **PASS** (`Delta`, 199.0 tok/s, 2.81s, 560 tok, 1,634c think) | both pass | [Before/After](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/scheduling-csp/) |
+| 5 | `bayes-base-rate` | Conditional probability (base-rate Bayes) | `25` | **PASS** (`25`, 218.2 tok/s, 1.20s, 262 tok) | **PASS** (`25`, 207.8 tok/s, 0.82s, 170 tok, 320c think) | both pass | [Before/After](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/bayes-base-rate/) |
+| 6 | `state-tracking` | Sequential state tracking and mutation | `23` | **PASS** (`23`, 210.6 tok/s, 1.25s, 263 tok) | **PASS** (`23`, 218.9 tok/s, 1.83s, 400 tok, 828c think) | both pass | [Before/After](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/state-tracking/) |
+| 7 | `code-trace` | Algorithmic control-flow simulation | `68` | **PASS** (`68`, 278.3 tok/s, 1.79s, 497 tok) | **PASS** (`68`, 222.1 tok/s, 2.52s, 559 tok, 1,030c think) | both pass | [Before/After](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/code-trace/) |
+| 8 | `adversarial-pigeonhole` | Adversarial worst-case combinatorics | `21` | **PASS** (`21`, 190.1 tok/s, 4.81s, 915 tok) | **PASS** (`21`, 168.0 tok/s, 2.74s, 460 tok, 1,457c think) | both pass | [Before/After](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/adversarial-pigeonhole/) |
+| 9 | `modular-crt` | Modular arithmetic (staggered schedules) | `58` | **PASS** (`58`, 215.3 tok/s, 2.70s, 582 tok) | **PASS** (`58`, 227.3 tok/s, 1.96s, 445 tok, 662c think) | both pass | [Before/After](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/modular-crt/) |
+| 10 | `dedup-invariant` | Non-linear ratio conservation invariant | `100` | **PASS** (`100`, 189.2 tok/s, 0.93s, 176 tok) | **PASS** (`100`, 188.9 tok/s, 1.17s, 221 tok, 562c think) | both pass | [Before/After](https://recipes.c21r.com/logic/nemochonk-nano-95b-mxfp4-m5/dedup-invariant/) |
 
 ### speculative decoding (drafted vs undrafted)
 
-- **Speculative Decoding**: Drafted **169.8 tok/s** vs Undrafted **113.5 tok/s** (**1.50x** speedup) | Greedy parity **4/4** exact | Engine **1.98 tok/round**, 54% accepted
+- **Speculative Decoding**: Wall-clock avg Drafted **205.3 tok/s** vs Undrafted **142.4 tok/s** (**1.44x** wall speedup) | Greedy parity **4/4** exact | Engine **2.01 tok/round**, 56.2% accepted
 
-| Domain | Drafted (tok/s) | Undrafted (tok/s) | Speedup | TTFT | Parity (SHA) |
-|---|---:|---:|---:|---:|---|
-| `prose` | 141.0 | 113.5 | **1.24x** | - | **EXACT** (`e3b0c44298fc`) |
-| `code` | 154.1 | 112.9 | **1.36x** | - | **EXACT** (`e3b0c44298fc`) |
-| `structured` | 219.4 | 115.5 | **1.90x** | 0.05s | **EXACT** (`ee46d7e43576`) |
-| `list` | 164.6 | 112.1 | **1.47x** | - | **EXACT** (`e3b0c44298fc`) |
+| Domain | Drafted Wall (tok/s) | Undrafted Wall (tok/s) | Wall Speedup | Parity (SHA) |
+|---|---:|---:|---:|---|
+| `prose` | 175.7 | 143.6 | **1.22x** | **EXACT** (`e3b0c44298fc`) |
+| `code` | 211.9 | 143.1 | **1.48x** | **EXACT** (`3d6ee93ca28d`) |
+| `structured` | 234.2 (`244.5` post-TTFT) | 140.7 (`149.6` post-TTFT) | **1.66x** | **EXACT** (`640a1e62d7bf`) |
+| `list` | 199.2 | 142.2 | **1.40x** | **EXACT** (`e3b0c44298fc`) |
 
-*Parity note:* On `prose`, `code`, and `list`, NemoChonk spontaneously opens `[THINK]` even with `reasoning_effort: "none"` and stays inside `reasoning_content` at the 256-token cap, so the harness hashes an empty visible `content` string (`e3b0c44298fc`). Server-side 256-token stream SHA-256 digests in `server.log` confirmed identical raw token streams between drafted and undrafted runs across all 4 prompts (`prose`: `68ac677faf8d`, `code`: `71bf3ea27eb6`, `structured`: `d1363a2e4573`, `list`: `699f62733fd4`).
+*Parity note:* On `prose` and `list`, NemoChonk spontaneously opens `[THINK]` even with `reasoning_effort: "none"` and stays inside `reasoning_content` at the 256-token cap, so the harness hashes an empty visible `content` string (`e3b0c44298fc`). Server-side raw 256-token stream digests in `launchd.log` confirm exact token-for-token equality (`structured`: `abe2e1e73c6b`, `list`: `3a8f01bedd82`).
 
 ### built-in vision check
 
-- **Built-in Vision Check**: **6/6 (100.0%)** | **119.6 tok/s** | 218 completion tokens | 1.8s total
+- **Built-in Vision Check**: **6/6 (100.0%)** | **142.2 tok/s** | 236 completion tokens | 1.7s total
 
 | # | Case | Dimension | Expected | Result |
 |---:|---|---|---|---|
-| 1 | `color-shape` | Color and shape recognition | `red circle` | **PASS** (`red circle`, 97.8 tok/s, 0.18s, 18 tok) |
-| 2 | `ocr-code` | Verbatim alphanumeric OCR | `CODE-4829` | **PASS** (`CODE-4829`, 37.3 tok/s, 0.13s, 5 tok) |
-| 3 | `object-count` | Visual object counting | `5` | **PASS** (`5`, 171.0 tok/s, 0.66s, 113 tok) |
-| 4 | `spatial-layout` | Spatial localization (left vs right) | `triangle` | **PASS** (`triangle`, 84.9 tok/s, 0.21s, 18 tok) |
-| 5 | `multi-image-compare` | Multi-image OCR + arithmetic | `164` | **PASS** (`164`, 122.5 tok/s, 0.41s, 50 tok) |
-| 6 | `chart-bar-max` | Chart / bar height comparison | `B` | **PASS** (`B`, 62.8 tok/s, 0.22s, 14 tok) |
+| 1 | `color-shape` | Color and shape recognition | `red circle` | **PASS** (`red circle`, 101.7 tok/s, 0.18s, 18 tok) |
+| 2 | `ocr-code` | Verbatim alphanumeric OCR | `CODE-4829` | **PASS** (`CODE-4829`, 71.4 tok/s, 0.15s, 11 tok) |
+| 3 | `object-count` | Visual object counting | `5` | **PASS** (`5`, 214.4 tok/s, 0.53s, 113 tok) |
+| 4 | `spatial-layout` | Spatial localization (left vs right) | `triangle` | **PASS** (`triangle`, 94.2 tok/s, 0.19s, 18 tok) |
+| 5 | `multi-image-compare` | Multi-image OCR + arithmetic | `164` | **PASS** (`164`, 153.1 tok/s, 0.41s, 62 tok) |
+| 6 | `chart-bar-max` | Chart / bar height comparison | `B` | **PASS** (`B`, 68.0 tok/s, 0.21s, 14 tok) |
 
 ### checks
 
 | Check | Result |
 |---|---|
-| agentic-hermes | right; 6 replies, 4/4 trail modules read, 0 repeat reads, longest identical run 1, peak prompt 21392 tokens; turn1 11752 tok @ 5281.8 tok/s (2.225s), warm cache 88.6% (avg ttft 0.49s), 7.5 s |
-| gsm8k | gsm8k (thinking off): 37/50 (74.0%); 0 errors, 1 cut, 171.3 tok/s (44s) |
-| mmlu | mmlu (thinking off): 33/57 (57.9%, 57 subj x 1); 0 errors, 1 cut, 115.5 tok/s (23s) |
-| prefill | 4396 tokens 6005.5 tok/s (0.732 s), 17486 tokens 6606.0 tok/s (2.647 s), 35022 tokens 6365.3 tok/s (5.502 s) |
-| structured | 18/18 obey, drafted == plain 12/12; a bad regex -> 400 |
-| tools | 3/5 tool cases right; failed named (calls ['book_flight', 'book_flight']); named/stream (calls ['book_flight', 'book_flight']) |
+| agentic-hermes | right; 6 replies, 4/4 trail modules read, 0 repeat reads, longest identical run 1, peak prompt 21226 tokens; turn1 11641 tok @ 5855.6 tok/s (1.988s), warm cache 88.6% (avg ttft 0.43s), 6.5 s |
+| gsm8k | gsm8k (thinking off): 40/50 (80.0%); 0 errors, 1 cut, 230.1 tok/s (40s) |
+| mmlu | mmlu (thinking off): 37/57 (64.9%, 57 subj x 1); 0 errors, 1 cut, 146.1 tok/s (22s) |
+| prefill | 4406 tokens 6303.3 tok/s (0.699 s), 17490 tokens 7024.1 tok/s (2.49 s), 34961 tokens 6856.4 tok/s (5.099 s) |
+| structured | 18/18 obey, drafted == plain 12/12; a bad regex -> 400 (176.9 tok/s) |
+| tools | 3/5 tool cases right; failed named (calls ['book_flight', 'book_flight']); named/stream (calls ['book_flight', 'book_flight']) (197.9 tok/s) |
 
 ### 3D voxel diorama benchmarks (opt-in, `6c49255154` @ 1M vs `c6937527ce` @ 131K)
 
