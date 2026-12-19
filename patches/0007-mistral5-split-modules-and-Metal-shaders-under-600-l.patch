@@ -1,7 +1,7 @@
 From 09e726937bc64cdb509ce934598ac260f9d5ad43 Mon Sep 17 00:00:00 2001
 From: BobClawblaw <288991054+BobClawblaw@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 05:53:06 -0600
-Subject: [PATCH 7/8] mistral5: split modules and Metal shaders under 600-line
+Subject: [PATCH 7/9] mistral5: split modules and Metal shaders under 600-line
  lean cap
 
 - Split mistral5.metal into 10 modular Metal shader files assembled via

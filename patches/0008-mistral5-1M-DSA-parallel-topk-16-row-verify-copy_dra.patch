@@ -1,7 +1,7 @@
 From 425299932d5b50ba7fdc1ef261ecba7c98726639 Mon Sep 17 00:00:00 2001
 From: BobClawblaw <288991054+BobClawblaw@users.noreply.github.com>
 Date: Sat, 19 Dec 2026 01:29:18 -0600
-Subject: [PATCH 8/8] mistral5: 1M DSA parallel topk, 16-row verify +
+Subject: [PATCH 8/9] mistral5: 1M DSA parallel topk, 16-row verify +
  copy_drafts, draft shortlist, c2 GEMV, affine Q4a, opt-in IK8
 
 - Add multi-TG deterministic parallel radix top-k and shared-ik multi-row DSA score kernels (with n_heads=4 fast path) in metal_dsa_long.metal (12x faster 1M DSA, exact=true mm=0).

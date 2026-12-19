@@ -1,0 +1,26 @@
+{
+ "4096": {
+  "status": 200,
+  "prompt_tokens": 4420,
+  "cached_tokens": 13,
+  "ttft": 0.68,
+  "tok_s": 6500.0,
+  "error": ""
+ },
+ "16384": {
+  "status": 200,
+  "prompt_tokens": 17528,
+  "cached_tokens": 13,
+  "ttft": 2.414,
+  "tok_s": 7261.0,
+  "error": ""
+ },
+ "32768": {
+  "status": 200,
+  "prompt_tokens": 34984,
+  "cached_tokens": 13,
+  "ttft": 4.93,
+  "tok_s": 7096.1,
+  "error": ""
+ }
+}

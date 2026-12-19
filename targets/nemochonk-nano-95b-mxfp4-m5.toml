@@ -1,19 +1,20 @@
 # Mistral 5 Nano Preview (NemoChonk-Nano-95B-A7B-Preview, MXFP4 routed experts + BF16 dense/attention/shared/embed/head,
-# plus on-the-fly group-32 affine Q4a dense decode weights, Q8 target lm_head/gate/w_db/wk/wq_b, and 65K affine Q4a
-# draft-only lm_head via TF_M5_Q4=1 TF_M5_DRAFT_VOCAB=65536 keeping BF16 for NAX prefill) served on TensorFold native
-# Metal 4 (mistral5 family, Tekken v15 tokenizer/renderer, MTP-3 + copy_drafts speculative decoding with exact M=1..16
-# parity and deferred state rollback, multi-TG parallel 1M DSA radix top-k and shared-ik multi-row scores, Pixtral
-# 30-layer ViT vision encoder with Metal 4 NAX FlashAttention, xgrammar structured output and required/named tool calls,
-# --no-thinking default, NAX BF16/MXFP4/MQA/DSA + chunked WY GDP, 3-stream wide residuals, prompt caching with warm
+# plus on-the-fly Metal 4.1 NAX group-32 affine Q4a dense decode weights, Metal 4.1 NAX Q8 target lm_head, Q8
+# gate/w_db/wk/wq_b, and 65K affine Q4a draft-only lm_head via TF_M5_Q4=1 TF_M5_DRAFT_VOCAB=65536 keeping BF16 for NAX
+# prefill) served on TensorFold native Metal 4.1 (mistral5 family, Tekken v15 tokenizer/renderer, GPU sampling +
+# grammar masking, coupled MTP-3 + copy_drafts with draft_probabilities/root_copies and exact M=1..16 parity + deferred
+# state rollback, 1M NAX DSA indexer scores + 80-partition parallel radix top-k, double-buffered Option-A MXFP4 NAX64
+# prefill, Pixtral 30-layer ViT vision encoder with shared-KV NAX FlashAttention, xgrammar structured output and
+# required/named tool calls, --no-thinking default, chunked WY GDP, 3-stream wide residuals, prompt caching with warm
 # turns, and optional-reasoning thinking_budget) on one 256 GB Apple M5 Ultra (1,048,576 context, 1 stream, ~75.41 GiB
 # base Metal memory + 16 GiB cache).
 name = "nemochonk-nano-95b-mxfp4-m5"
-description = "Mistral 5 Nano Preview (NemoChonk-95B-A7B MXFP4/BF16 + affine Q4a/Q8 decode, MTP-3 + copy_drafts M=1..16, 1M parallel DSA top-k, Pixtral vision, xgrammar structured output, prompt caching, thinking_budget, --no-thinking default, 1M native context, 1 stream) on TensorFold native Metal 4 NAX (Apple M5 Ultra)"
+description = "Mistral 5 Nano Preview (NemoChonk-95B-A7B MXFP4/BF16 + Metal 4.1 NAX Q4a/Q8 decode, GPU sampler, coupled MTP-3 + copy_drafts M=1..16, 1M DSA NAX + parallel top-k, double-buffered MoE NAX64, shared-KV Pixtral vision, xgrammar structured output, prompt caching, --no-thinking default, 1M native context, 1 stream) on TensorFold native Metal 4.1 NAX (Apple M5 Ultra)"
 url = "http://127.0.0.1:$port"
 model = "NemoChonk.2026.Nano.95BA7B.MXFP4-MiSTRAL"
 model_name = "Mistral 5 Nano Preview (NemoChonk-95B-A7B MXFP4)"
 hardware = "1x Apple M5 Ultra (256 GB unified), macOS"
-engine = "TensorFold native, Metal 4 NAX (mistral5 MXFP4/BF16, TF_M5_Q4=1, TF_M5_DRAFT_VOCAB=65536, MTP-3+copies, 1M parallel DSA, Pixtral vision, Tekken v15)"
+engine = "TensorFold native, Metal 4.1 NAX (mistral5 MXFP4/BF16, NAX Q4a/Q8 decode, GPU sampler, coupled MTP-3+copies, 1M DSA NAX, Pixtral vision, Tekken v15)"
 source = "huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview"
 recipe = "https://recipes.c21r.com/recipe/nemochonk-nano-95b-mxfp4-m5-ultra/"
 cwd = "$harness_dir"
@@ -22,7 +23,7 @@ context = 1048576
 [vars]
 harness_dir = "CHANGE-ME: this checkout"
 engine_dir = "CHANGE-ME: TensorFold worktree holding tensorfold-native"
-engine_sha = "425299932d5b50ba7fdc1ef261ecba7c98726639"
+engine_sha = "778434d9132106232d0d731b63974f8298b34be9"
 engine_repo = "https://recipes.c21r.com/git/TensorFold.git"
 server_log = "CHANGE-ME: server log file path"
 port = "8888"

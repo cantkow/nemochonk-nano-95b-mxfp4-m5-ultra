@@ -1,7 +1,7 @@
 From 38930b63a709f938de77b890b45f976fbfae37cc Mon Sep 17 00:00:00 2001
 From: BobClawblaw <288991054+BobClawblaw@users.noreply.github.com>
 Date: Fri, 18 Dec 2026 02:42:49 -0600
-Subject: [PATCH 6/8] mistral5: add Flash 422B architecture support and
+Subject: [PATCH 6/9] mistral5: add Flash 422B architecture support and
  group-32 Q4 decode path
 
 - Support NemoChonk Flash 422B geometry (5632 dim, 32/8 heads, 512 routed

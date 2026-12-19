@@ -1,0 +1,838 @@
+{
+ "json_object/greedy": {
+  "text": "{\"cat\": {\"name\": \"Whiskers\", \"age\": 3, \"breed\": \"Siamese\", \"color\": \"cream\", \"personality\": \"playful and curious\", \"habits\": [\"loves to climb\", \"enjoys chasing toys\", \"sleeps a lot\"], \"owner\": \"Alex\", \"health_status\": \"healthy\", \"favorite_treat\": \"tuna\"}}",
+  "finish": "stop",
+  "ok": true,
+  "status": 200,
+  "usage": {
+   "prompt_tokens": 35,
+   "completion_tokens": 89,
+   "total_tokens": 124,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 89
+   }
+  },
+  "seconds": 1.835,
+  "prompt": "Describe a cat as JSON with a few fields.",
+  "request": {
+   "max_tokens": 160,
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   },
+   "response_format": {
+    "type": "json_object"
+   },
+   "temperature": 0
+  },
+  "plain_text": "{\"cat\": {\"name\": \"Whiskers\", \"age\": 3, \"breed\": \"Siamese\", \"color\": \"cream\", \"personality\": \"playful and curious\", \"habits\": [\"loves to climb\", \"enjoys chasing toys\", \"sleeps a lot\"], \"owner\": \"Alex\", \"health_status\": \"healthy\", \"favorite_treat\": \"tuna\"}}",
+  "plain_seconds": 0.628,
+  "plain_usage": {
+   "prompt_tokens": 35,
+   "completion_tokens": 89,
+   "total_tokens": 124,
+   "prompt_tokens_details": {
+    "cached_tokens": 34
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 89
+   }
+  }
+ },
+ "json_object/sampled": {
+  "text": "{\"cat\": {\"name\": \"Whiskers\", \"age\": 3, \"breed\": \"Siamese\", \"color\": \"cream with dark brown points\", \"personality\": \"curious, playful, and affectionate\", \"habitat\": \"indoor\", \"diet\": \"omnivore\", \"sleep_hours_per_day\": 14, \"favorite_activity\": \"chasing toys and napping in sunny spots\"}}",
+  "finish": "stop",
+  "ok": true,
+  "status": 200,
+  "usage": {
+   "prompt_tokens": 35,
+   "completion_tokens": 91,
+   "total_tokens": 126,
+   "prompt_tokens_details": {
+    "cached_tokens": 34
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 91
+   }
+  },
+  "seconds": 0.489,
+  "prompt": "Describe a cat as JSON with a few fields.",
+  "request": {
+   "max_tokens": 160,
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   },
+   "response_format": {
+    "type": "json_object"
+   },
+   "temperature": 0.8,
+   "top_k": 20,
+   "top_p": 0.95,
+   "seed": 3
+  },
+  "plain_text": "{\"cat\": {\"name\": \"Whiskers\", \"age\": 3, \"breed\": \"Siamese\", \"color\": \"cream with dark brown points\", \"personality\": \"curious, playful, and affectionate\", \"habitat\": \"indoor\", \"diet\": \"omnivore\", \"sleep_hours_per_day\": 14, \"favorite_activity\": \"chasing toys and napping in sunny spots\"}}",
+  "plain_seconds": 0.7,
+  "plain_usage": {
+   "prompt_tokens": 35,
+   "completion_tokens": 91,
+   "total_tokens": 126,
+   "prompt_tokens_details": {
+    "cached_tokens": 34
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 91
+   }
+  }
+ },
+ "json_object/thinking": {
+  "text": "{\n  \"name\": \"Luna\",\n  \"species\": \"cat\",\n  \"color\": \"black and white\",\n  \"age_years\": 4,\n  \"temperament\": \"curious and affectionate\",\n  \"description\": \"A playful cat with a soft black-and-white coat.\"\n}",
+  "finish": "stop",
+  "ok": true,
+  "status": 200,
+  "usage": {
+   "prompt_tokens": 35,
+   "completion_tokens": 253,
+   "total_tokens": 288,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 189
+   }
+  },
+  "seconds": 1.045,
+  "prompt": "Describe a cat as JSON with a few fields.",
+  "request": {
+   "max_tokens": 2048,
+   "chat_template_kwargs": {
+    "enable_thinking": true
+   },
+   "response_format": {
+    "type": "json_object"
+   },
+   "temperature": 0
+  }
+ },
+ "json_schema/greedy": {
+  "text": "{\"name\": \"Elara Voss\", \"age\": 29, \"hobbies\": [\"pottery\", \"hiking\", \"astrophotography\"]}",
+  "finish": "stop",
+  "ok": true,
+  "status": 200,
+  "usage": {
+   "prompt_tokens": 97,
+   "completion_tokens": 34,
+   "total_tokens": 131,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 34
+   }
+  },
+  "seconds": 0.276,
+  "prompt": "Invent a person.",
+  "request": {
+   "max_tokens": 160,
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   },
+   "response_format": {
+    "type": "json_schema",
+    "json_schema": {
+     "name": "p",
+     "schema": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "age": {
+        "type": "integer"
+       },
+       "hobbies": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        },
+        "maxItems": 3
+       }
+      },
+      "required": [
+       "name",
+       "age",
+       "hobbies"
+      ],
+      "additionalProperties": false
+     }
+    }
+   },
+   "temperature": 0
+  },
+  "plain_text": "{\"name\": \"Elara Voss\", \"age\": 29, \"hobbies\": [\"pottery\", \"hiking\", \"astrophotography\"]}",
+  "plain_seconds": 0.249,
+  "plain_usage": {
+   "prompt_tokens": 97,
+   "completion_tokens": 34,
+   "total_tokens": 131,
+   "prompt_tokens_details": {
+    "cached_tokens": 96
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 34
+   }
+  }
+ },
+ "json_schema/sampled": {
+  "text": "{\"name\": \"Alexandra\", \"age\": 29, \"hobbies\": [\"hiking\", \"painting\", \"photography\"]}",
+  "finish": "stop",
+  "ok": true,
+  "status": 200,
+  "usage": {
+   "prompt_tokens": 97,
+   "completion_tokens": 31,
+   "total_tokens": 128,
+   "prompt_tokens_details": {
+    "cached_tokens": 96
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 31
+   }
+  },
+  "seconds": 0.155,
+  "prompt": "Invent a person.",
+  "request": {
+   "max_tokens": 160,
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   },
+   "response_format": {
+    "type": "json_schema",
+    "json_schema": {
+     "name": "p",
+     "schema": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "age": {
+        "type": "integer"
+       },
+       "hobbies": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        },
+        "maxItems": 3
+       }
+      },
+      "required": [
+       "name",
+       "age",
+       "hobbies"
+      ],
+      "additionalProperties": false
+     }
+    }
+   },
+   "temperature": 0.8,
+   "top_k": 20,
+   "top_p": 0.95,
+   "seed": 3
+  },
+  "plain_text": "{\"name\": \"Alexandra\", \"age\": 29, \"hobbies\": [\"hiking\", \"painting\", \"photography\"]}",
+  "plain_seconds": 0.263,
+  "plain_usage": {
+   "prompt_tokens": 97,
+   "completion_tokens": 31,
+   "total_tokens": 128,
+   "prompt_tokens_details": {
+    "cached_tokens": 96
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 31
+   }
+  }
+ },
+ "json_schema/thinking": {
+  "text": "{\n  \"name\": \"Maya Chen\",\n  \"age\": 29,\n  \"hobbies\": [\"pottery\", \"hiking\", \"jazz piano\"]\n}",
+  "finish": "stop",
+  "ok": true,
+  "status": 200,
+  "usage": {
+   "prompt_tokens": 97,
+   "completion_tokens": 98,
+   "total_tokens": 195,
+   "prompt_tokens_details": {
+    "cached_tokens": 0
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 61
+   }
+  },
+  "seconds": 0.488,
+  "prompt": "Invent a person.",
+  "request": {
+   "max_tokens": 2048,
+   "chat_template_kwargs": {
+    "enable_thinking": true
+   },
+   "response_format": {
+    "type": "json_schema",
+    "json_schema": {
+     "name": "p",
+     "schema": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "age": {
+        "type": "integer"
+       },
+       "hobbies": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        },
+        "maxItems": 3
+       }
+      },
+      "required": [
+       "name",
+       "age",
+       "hobbies"
+      ],
+      "additionalProperties": false
+     }
+    }
+   },
+   "temperature": 0
+  }
+ },
+ "guided_json/greedy": {
+  "text": "{\"name\": \"Marina Solano\", \"age\": 34, \"hobbies\": [\"freediving\", \"collecting seashells\", \"sailing small boats on weekends with her brother, Tom\u00e1s, who is a marine biologist specializing in coral reefs, and they often discuss the importance of ocean conservation while navigating the calm waters of the Mediterranean Sea near their coastal hometown of Valdoro, Spain, where the local fishing community still uses traditional wooden boats passed down through generations, and Marina often joins them to help mend nets or paint hulls, finding a sense of peace in the rhythmic creak of the wood and the salty breeze that carries the scent of distant storms and the promise of fresh catch, though she prefers the quiet beauty of the sea over its challenges,",
+  "finish": "length",
+  "ok": null,
+  "status": 200,
+  "usage": {
+   "prompt_tokens": 23,
+   "completion_tokens": 160,
+   "total_tokens": 183,
+   "prompt_tokens_details": {
+    "cached_tokens": 13
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 160
+   }
+  },
+  "seconds": 0.98,
+  "prompt": "Invent a person who likes the sea.",
+  "request": {
+   "max_tokens": 160,
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   },
+   "guided_json": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "age": {
+      "type": "integer"
+     },
+     "hobbies": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 3
+     }
+    },
+    "required": [
+     "name",
+     "age",
+     "hobbies"
+    ],
+    "additionalProperties": false
+   },
+   "temperature": 0
+  },
+  "plain_text": "{\"name\": \"Marina Solano\", \"age\": 34, \"hobbies\": [\"freediving\", \"collecting seashells\", \"sailing small boats on weekends with her brother, Tom\u00e1s, who is a marine biologist specializing in coral reefs, and they often discuss the importance of ocean conservation while navigating the calm waters of the Mediterranean Sea near their coastal hometown of Valdoro, Spain, where the local fishing community still uses traditional wooden boats passed down through generations, and Marina often joins them to help mend nets or paint hulls, finding a sense of peace in the rhythmic creak of the wood and the salty breeze that carries the scent of distant storms and the promise of fresh catch, though she prefers the quiet beauty of the sea over its challenges,",
+  "plain_seconds": 1.121,
+  "plain_usage": {
+   "prompt_tokens": 23,
+   "completion_tokens": 160,
+   "total_tokens": 183,
+   "prompt_tokens_details": {
+    "cached_tokens": 13
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 160
+   }
+  }
+ },
+ "guided_json/sampled": {
+  "text": "{\"name\": \"Marina Solace\", \"age\": 34, \"hobbies\": [\"Sailing\", \"Ocean swimming\", \"Collecting seashells from different beaches around the world\\\"], \\\"favorite_sea_creature\\\": \\\"The majestic blue whale\\\", \\\"dream\\\": \\\"To sail solo across the Atlantic Ocean\\\", \\\"personality\\\": \\\"Calm, adventurous, and always finds peace by the water\\\", \\\"occupation\\\": \\\"Marine biologist\\\", \\\"fun_fact\\\": \\\"Can identify the species of any sea turtle just by looking at its shell pattern\\\"}... Wait, let me format that properly:### **Marina Solace**\\n- **Age:** 34\\n- **Occupation:** Marine Biologist\\n- **Hobbies:** Sailing, ocean",
+  "finish": "length",
+  "ok": null,
+  "status": 200,
+  "usage": {
+   "prompt_tokens": 23,
+   "completion_tokens": 160,
+   "total_tokens": 183,
+   "prompt_tokens_details": {
+    "cached_tokens": 13
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 160
+   }
+  },
+  "seconds": 0.956,
+  "prompt": "Invent a person who likes the sea.",
+  "request": {
+   "max_tokens": 160,
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   },
+   "guided_json": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "age": {
+      "type": "integer"
+     },
+     "hobbies": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 3
+     }
+    },
+    "required": [
+     "name",
+     "age",
+     "hobbies"
+    ],
+    "additionalProperties": false
+   },
+   "temperature": 0.8,
+   "top_k": 20,
+   "top_p": 0.95,
+   "seed": 3
+  },
+  "plain_text": "{\"name\": \"Marina Solace\", \"age\": 34, \"hobbies\": [\"Sailing\", \"Ocean swimming\", \"Collecting seashells from different beaches around the world\\\"], \\\"favorite_sea_creature\\\": \\\"The majestic blue whale\\\", \\\"dream\\\": \\\"To sail solo across the Atlantic Ocean\\\", \\\"personality\\\": \\\"Calm, adventurous, and always finds peace by the water\\\", \\\"occupation\\\": \\\"Marine biologist\\\", \\\"fun_fact\\\": \\\"Can identify the species of any sea turtle just by looking at its shell pattern\\\"}... Wait, let me format that properly:### **Marina Solace**\\n- **Age:** 34\\n- **Occupation:** Marine Biologist\\n- **Hobbies:** Sailing, ocean",
+  "plain_seconds": 1.241,
+  "plain_usage": {
+   "prompt_tokens": 23,
+   "completion_tokens": 160,
+   "total_tokens": 183,
+   "prompt_tokens_details": {
+    "cached_tokens": 13
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 160
+   }
+  }
+ },
+ "guided_json/thinking": {
+  "text": "{ \"name\": \"Mara Venn\", \"age\": 34, \"hobbies\": [\"collecting sea glass\", \"writing letters to ships she\u2019ll never meet\", \"watching the sunset from the lighthouse\"] }",
+  "finish": "stop",
+  "ok": true,
+  "status": 200,
+  "usage": {
+   "prompt_tokens": 23,
+   "completion_tokens": 365,
+   "total_tokens": 388,
+   "prompt_tokens_details": {
+    "cached_tokens": 13
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 317
+   }
+  },
+  "seconds": 1.856,
+  "prompt": "Invent a person who likes the sea.",
+  "request": {
+   "max_tokens": 2048,
+   "chat_template_kwargs": {
+    "enable_thinking": true
+   },
+   "guided_json": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "age": {
+      "type": "integer"
+     },
+     "hobbies": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 3
+     }
+    },
+    "required": [
+     "name",
+     "age",
+     "hobbies"
+    ],
+    "additionalProperties": false
+   },
+   "temperature": 0
+  }
+ },
+ "regex/greedy": {
+  "text": "(155) 123-4567",
+  "finish": "stop",
+  "ok": true,
+  "status": 200,
+  "usage": {
+   "prompt_tokens": 22,
+   "completion_tokens": 10,
+   "total_tokens": 32,
+   "prompt_tokens_details": {
+    "cached_tokens": 13
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 10
+   }
+  },
+  "seconds": 0.121,
+  "prompt": "Give me a US phone number.",
+  "request": {
+   "max_tokens": 160,
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   },
+   "guided_regex": "\\(\\d{3}\\) \\d{3}-\\d{4}",
+   "temperature": 0
+  },
+  "plain_text": "(155) 123-4567",
+  "plain_seconds": 0.086,
+  "plain_usage": {
+   "prompt_tokens": 22,
+   "completion_tokens": 10,
+   "total_tokens": 32,
+   "prompt_tokens_details": {
+    "cached_tokens": 13
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 10
+   }
+  }
+ },
+ "regex/sampled": {
+  "text": "(155) 012-3456",
+  "finish": "stop",
+  "ok": true,
+  "status": 200,
+  "usage": {
+   "prompt_tokens": 22,
+   "completion_tokens": 11,
+   "total_tokens": 33,
+   "prompt_tokens_details": {
+    "cached_tokens": 13
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 11
+   }
+  },
+  "seconds": 0.089,
+  "prompt": "Give me a US phone number.",
+  "request": {
+   "max_tokens": 160,
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   },
+   "guided_regex": "\\(\\d{3}\\) \\d{3}-\\d{4}",
+   "temperature": 0.8,
+   "top_k": 20,
+   "top_p": 0.95,
+   "seed": 3
+  },
+  "plain_text": "(155) 012-3456",
+  "plain_seconds": 0.105,
+  "plain_usage": {
+   "prompt_tokens": 22,
+   "completion_tokens": 11,
+   "total_tokens": 33,
+   "prompt_tokens_details": {
+    "cached_tokens": 13
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 11
+   }
+  }
+ },
+ "regex/thinking": {
+  "text": "(202) 555-0147",
+  "finish": "stop",
+  "ok": true,
+  "status": 200,
+  "usage": {
+   "prompt_tokens": 22,
+   "completion_tokens": 239,
+   "total_tokens": 261,
+   "prompt_tokens_details": {
+    "cached_tokens": 13
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 230
+   }
+  },
+  "seconds": 0.984,
+  "prompt": "Give me a US phone number.",
+  "request": {
+   "max_tokens": 2048,
+   "chat_template_kwargs": {
+    "enable_thinking": true
+   },
+   "guided_regex": "\\(\\d{3}\\) \\d{3}-\\d{4}",
+   "temperature": 0
+  }
+ },
+ "choice/greedy": {
+  "text": "no",
+  "finish": "stop",
+  "ok": true,
+  "status": 200,
+  "usage": {
+   "prompt_tokens": 22,
+   "completion_tokens": 2,
+   "total_tokens": 24,
+   "prompt_tokens_details": {
+    "cached_tokens": 13
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 2
+   }
+  },
+  "seconds": 0.036,
+  "prompt": "Is the sky green? Answer.",
+  "request": {
+   "max_tokens": 160,
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   },
+   "guided_choice": [
+    "yes",
+    "no",
+    "it depends"
+   ],
+   "temperature": 0
+  },
+  "plain_text": "no",
+  "plain_seconds": 0.032,
+  "plain_usage": {
+   "prompt_tokens": 22,
+   "completion_tokens": 2,
+   "total_tokens": 24,
+   "prompt_tokens_details": {
+    "cached_tokens": 13
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 2
+   }
+  }
+ },
+ "choice/sampled": {
+  "text": "no",
+  "finish": "stop",
+  "ok": true,
+  "status": 200,
+  "usage": {
+   "prompt_tokens": 22,
+   "completion_tokens": 2,
+   "total_tokens": 24,
+   "prompt_tokens_details": {
+    "cached_tokens": 13
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 2
+   }
+  },
+  "seconds": 0.038,
+  "prompt": "Is the sky green? Answer.",
+  "request": {
+   "max_tokens": 160,
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   },
+   "guided_choice": [
+    "yes",
+    "no",
+    "it depends"
+   ],
+   "temperature": 0.8,
+   "top_k": 20,
+   "top_p": 0.95,
+   "seed": 3
+  },
+  "plain_text": "no",
+  "plain_seconds": 0.035,
+  "plain_usage": {
+   "prompt_tokens": 22,
+   "completion_tokens": 2,
+   "total_tokens": 24,
+   "prompt_tokens_details": {
+    "cached_tokens": 13
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 2
+   }
+  }
+ },
+ "choice/thinking": {
+  "text": "no",
+  "finish": "stop",
+  "ok": true,
+  "status": 200,
+  "usage": {
+   "prompt_tokens": 22,
+   "completion_tokens": 138,
+   "total_tokens": 160,
+   "prompt_tokens_details": {
+    "cached_tokens": 13
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 136
+   }
+  },
+  "seconds": 0.653,
+  "prompt": "Is the sky green? Answer.",
+  "request": {
+   "max_tokens": 2048,
+   "chat_template_kwargs": {
+    "enable_thinking": true
+   },
+   "guided_choice": [
+    "yes",
+    "no",
+    "it depends"
+   ],
+   "temperature": 0
+  }
+ },
+ "grammar/greedy": {
+  "text": "1, 2, 3, 4, 5",
+  "finish": "stop",
+  "ok": true,
+  "status": 200,
+  "usage": {
+   "prompt_tokens": 19,
+   "completion_tokens": 14,
+   "total_tokens": 33,
+   "prompt_tokens_details": {
+    "cached_tokens": 13
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 14
+   }
+  },
+  "seconds": 0.06,
+  "prompt": "Count to five.",
+  "request": {
+   "max_tokens": 160,
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   },
+   "guided_grammar": "root ::= num (\", \" num)*\nnum ::= [1-9]",
+   "temperature": 0
+  },
+  "plain_text": "1, 2, 3, 4, 5",
+  "plain_seconds": 0.107,
+  "plain_usage": {
+   "prompt_tokens": 19,
+   "completion_tokens": 14,
+   "total_tokens": 33,
+   "prompt_tokens_details": {
+    "cached_tokens": 13
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 14
+   }
+  }
+ },
+ "grammar/sampled": {
+  "text": "1, 2, 3, 4, 5",
+  "finish": "stop",
+  "ok": true,
+  "status": 200,
+  "usage": {
+   "prompt_tokens": 19,
+   "completion_tokens": 14,
+   "total_tokens": 33,
+   "prompt_tokens_details": {
+    "cached_tokens": 13
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 14
+   }
+  },
+  "seconds": 0.071,
+  "prompt": "Count to five.",
+  "request": {
+   "max_tokens": 160,
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   },
+   "guided_grammar": "root ::= num (\", \" num)*\nnum ::= [1-9]",
+   "temperature": 0.8,
+   "top_k": 20,
+   "top_p": 0.95,
+   "seed": 3
+  },
+  "plain_text": "1, 2, 3, 4, 5",
+  "plain_seconds": 0.135,
+  "plain_usage": {
+   "prompt_tokens": 19,
+   "completion_tokens": 14,
+   "total_tokens": 33,
+   "prompt_tokens_details": {
+    "cached_tokens": 13
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 14
+   }
+  }
+ },
+ "grammar/thinking": {
+  "text": "1, 2, 3, 4, 5",
+  "finish": "stop",
+  "ok": true,
+  "status": 200,
+  "usage": {
+   "prompt_tokens": 19,
+   "completion_tokens": 83,
+   "total_tokens": 102,
+   "prompt_tokens_details": {
+    "cached_tokens": 13
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 69
+   }
+  },
+  "seconds": 0.295,
+  "prompt": "Count to five.",
+  "request": {
+   "max_tokens": 2048,
+   "chat_template_kwargs": {
+    "enable_thinking": true
+   },
+   "guided_grammar": "root ::= num (\", \" num)*\nnum ::= [1-9]",
+   "temperature": 0
+  }
+ },
+ "bad_regex_status": 400,
+ "bad_regex_error": "{\"error\": {\"message\": \"guided_regex: the grammar cannot be enforced: Regex parsing error at position 10: The parenthesis is not closed.\", \"type\": \"invalid_request_error\"}}"
+}
